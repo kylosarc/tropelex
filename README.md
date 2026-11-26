@@ -200,13 +200,12 @@ Tropelex is designed to fade into the background once it is wired up:
 ```bash
 source .venv/bin/activate   # or use .venv/bin/tropelex / uv run tropelex
 
-# Start the server if it is not already running
+# One-command setup: install hooks, start the server, run doctor
+tropelex init
+
+# Or run the steps individually
 tropelex up
-
-# Install tracked git hooks (pre-commit, post-commit, pre-push, post-merge)
 tropelex hooks install
-
-# Verify dependencies, server, hooks, plugin, and MCP launcher
 tropelex doctor
 ```
 
@@ -889,6 +888,7 @@ The top-level `tropelex` command orchestrates the local install:
 
 | Command | What it does |
 |---|---|
+| `tropelex init` | Install hooks, start the server, and run doctor |
 | `tropelex up` | Start the server if it is not already running |
 | `tropelex status` | Show server health and version |
 | `tropelex doctor` | Check dependencies, server, hooks, plugin, and MCP launcher |

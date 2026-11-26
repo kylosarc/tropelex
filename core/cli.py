@@ -361,6 +361,38 @@ def cmd_doctor(args: list[str]) -> int:
     return 0 if all(checks) else 1
 
 
+def cmd_init(args: list[str]) -> int:
+    """One-command local setup: hooks, server, then a doctor check."""
+    print("Initializing Tropelex...")
+
+    git_check = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        cwd=Path.cwd(),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if git_check.returncode == 0:
+        print("\n[1/3] Installing git hooks")
+        hooks_rc = cmd_hooks(["install"])
+    else:
+        print("\n[1/3] Git hooks skipped (not a git repository)")
+        hooks_rc = 0
+
+    print("\n[2/3] Starting the local server")
+    up_rc = cmd_up([])
+
+    print("\n[3/3] Running doctor")
+    doctor_rc = cmd_doctor([])
+
+    print("\nNext steps:")
+    print("  tropelex drafts list")
+    print("  tropelex events")
+    print("  Restart OpenCode so it loads the V2 plugin.")
+
+    return 0 if hooks_rc == 0 and up_rc == 0 and doctor_rc == 0 else 1
+
+
 def cmd_hooks(args: list[str]) -> int:
     if args and args[0] != "install":
         print("usage: tropelex hooks install", file=sys.stderr)
@@ -387,6 +419,7 @@ def print_help() -> None:
         """Tropelex CLI
 
 Commands:
+  init               One-command setup: hooks, server, and doctor
   up                 Start the local server if it is not already running
   status             Show server health and version
   doctor             Check dependencies, server, hooks, plugin, and MCP launcher
@@ -399,6 +432,7 @@ Commands:
   tropebook <args>   Use the original Trobeook CLI (add/search/list/import/...)
 
 Examples:
+  tropelex init
   tropelex up
   tropelex status
   tropelex doctor
@@ -420,6 +454,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     command, rest = args[0], args[1:]
+    if command == "init":
+        return cmd_init(rest)
     if command == "up":
         return cmd_up(rest)
     if command == "status":

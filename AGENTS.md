@@ -33,6 +33,7 @@ Tropelex is a persistent memory system that stores:
 
 **Automation quickstart:**
 ```bash
+tropelex init            # hooks + server + doctor in one command
 tropelex up              # start the local server if needed
 tropelex hooks install   # install tracked .githooks for this repo
 tropelex doctor          # verify deps, server, hooks, plugin, MCP launcher

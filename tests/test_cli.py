@@ -25,6 +25,48 @@ class TestStatus:
         assert "not running" in capsys.readouterr().out
 
 
+class TestInit:
+    def test_runs_hooks_up_and_doctor_in_order(self, monkeypatch, capsys):
+        calls = []
+        monkeypatch.setattr(
+            cli.subprocess,
+            "run",
+            lambda *a, **k: SimpleNamespace(returncode=0, stdout="", stderr=""),
+        )
+        monkeypatch.setattr(cli, "cmd_hooks", lambda args: calls.append("hooks") or 0)
+        monkeypatch.setattr(cli, "cmd_up", lambda args: calls.append("up") or 0)
+        monkeypatch.setattr(cli, "cmd_doctor", lambda args: calls.append("doctor") or 0)
+
+        assert cli.cmd_init([]) == 0
+        assert calls == ["hooks", "up", "doctor"]
+        assert "Next steps" in capsys.readouterr().out
+
+    def test_skips_hooks_outside_git_repo(self, monkeypatch, capsys):
+        monkeypatch.setattr(
+            cli.subprocess,
+            "run",
+            lambda *a, **k: SimpleNamespace(returncode=1, stdout="", stderr=""),
+        )
+        monkeypatch.setattr(cli, "cmd_hooks", lambda args: pytest.fail("should skip"))
+        monkeypatch.setattr(cli, "cmd_up", lambda args: 0)
+        monkeypatch.setattr(cli, "cmd_doctor", lambda args: 0)
+
+        assert cli.cmd_init([]) == 0
+        assert "skipped" in capsys.readouterr().out
+
+    def test_returns_failure_if_any_step_fails(self, monkeypatch):
+        monkeypatch.setattr(
+            cli.subprocess,
+            "run",
+            lambda *a, **k: SimpleNamespace(returncode=0, stdout="", stderr=""),
+        )
+        monkeypatch.setattr(cli, "cmd_hooks", lambda args: 0)
+        monkeypatch.setattr(cli, "cmd_up", lambda args: 0)
+        monkeypatch.setattr(cli, "cmd_doctor", lambda args: 1)
+
+        assert cli.cmd_init([]) == 1
+
+
 class TestUp:
     def test_does_not_start_when_already_running(self, monkeypatch, capsys):
         monkeypatch.setattr(cli, "_health", lambda *a, **k: {"status": "ok"})
