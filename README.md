@@ -862,6 +862,9 @@ The top-level `tropelex` command orchestrates the local install:
 | `tropelex status` | Show server health and version |
 | `tropelex doctor` | Check dependencies, server, hooks, plugin, and MCP launcher |
 | `tropelex hooks install` | Install the tracked `.githooks/` into the current repo |
+| `tropelex drafts list` | List passively captured decision drafts |
+| `tropelex drafts promote <id> --category general` | Promote a draft through the safety-gated decision path |
+| `tropelex drafts dismiss <id>` | Dismiss a draft |
 | `tropelex tropebook <args>` | Use the citation-library CLI |
 
 The original Trobeook commands remain available under the `tropebook`

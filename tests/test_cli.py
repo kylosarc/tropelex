@@ -98,6 +98,74 @@ class TestHooks:
         assert "usage" in capsys.readouterr().err
 
 
+class TestDrafts:
+    def test_list_prints_pending_drafts(self, monkeypatch, capsys):
+        monkeypatch.setattr(cli, "_resolve_project", lambda override=None: "Tropelex")
+        monkeypatch.setattr(
+            cli,
+            "_api",
+            lambda method, path, body=None: {
+                "drafts": [
+                    {
+                        "id": "abc123",
+                        "content": "Use SQLite for the queue.",
+                        "confidence": "high",
+                        "detected_type": "decision",
+                    }
+                ],
+                "pending": 1,
+            },
+        )
+
+        assert cli.cmd_drafts(["list"]) == 0
+        out = capsys.readouterr().out
+        assert "abc123" in out
+        assert "Use SQLite" in out
+        assert "1 pending" in out
+
+    def test_promote_sends_explicit_category(self, monkeypatch, capsys):
+        captured = {}
+
+        def fake_api(method, path, body=None):
+            captured.update(method=method, path=path, body=body)
+            return {"decision": {"id": "dec123"}}
+
+        monkeypatch.setattr(cli, "_resolve_project", lambda override=None: "Tropelex")
+        monkeypatch.setattr(cli, "_api", fake_api)
+
+        assert cli.cmd_drafts(
+            ["promote", "abc123", "--category", "general"]
+        ) == 0
+        assert captured["method"] == "POST"
+        assert captured["body"]["safety_category"] == "general"
+        assert "dec123" in capsys.readouterr().out
+
+    def test_dismiss_calls_dismiss_endpoint(self, monkeypatch):
+        captured = {}
+
+        def fake_api(method, path, body=None):
+            captured.update(method=method, path=path, body=body)
+            return {"draft": {"id": "abc123"}}
+
+        monkeypatch.setattr(cli, "_resolve_project", lambda override=None: "Tropelex")
+        monkeypatch.setattr(cli, "_api", fake_api)
+
+        assert cli.cmd_drafts(["dismiss", "abc123"]) == 0
+        assert captured["method"] == "POST"
+        assert captured["path"].endswith("/dismiss")
+
+    def test_api_error_returns_nonzero(self, monkeypatch, capsys):
+        monkeypatch.setattr(cli, "_resolve_project", lambda override=None: "Tropelex")
+        monkeypatch.setattr(
+            cli,
+            "_api",
+            lambda *a, **k: (_ for _ in ()).throw(RuntimeError("401: nope")),
+        )
+
+        assert cli.cmd_drafts(["list"]) == 1
+        assert "401" in capsys.readouterr().err
+
+
 class TestTropebookDelegation:
     def test_explicit_tropebook_command(self, monkeypatch):
         captured = []
