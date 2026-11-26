@@ -11,7 +11,6 @@ All tasks are self-contained and log errors without crashing the loop.
 import asyncio
 import logging
 import os
-from datetime import datetime, timezone
 from pathlib import Path
 
 logger = logging.getLogger("tropelex.scheduler")
@@ -21,6 +20,7 @@ FEED_TICK_INTERVAL = 3600        # 1 hour
 GHOST_SCAN_INTERVAL = 21600      # 6 hours
 STALE_CHECK_INTERVAL = 43200     # 12 hours
 PERSONA_MARKET_ESCALATION_INTERVAL = 21600  # 6 hours
+EVENT_DISPATCH_INTERVAL = 60     # 1 minute
 # P8: configurable per plan.md's design -- operators auditing a more
 # sensitive harness surface may want this tighter than the 6h default.
 AGENT_AUDIT_INTERVAL = int(os.environ.get("AGENT_AUDIT_INTERVAL", "21600"))
@@ -60,6 +60,7 @@ class BackgroundScheduler:
         stale_check = 0
         persona_market_escalation = 0
         agent_audit = 0
+        event_dispatch = 0
 
         while self._running:
             try:
@@ -70,6 +71,7 @@ class BackgroundScheduler:
                 stale_check += 60
                 persona_market_escalation += 60
                 agent_audit += 60
+                event_dispatch += 60
 
                 if feed_tick >= FEED_TICK_INTERVAL:
                     feed_tick = 0
@@ -90,6 +92,10 @@ class BackgroundScheduler:
                 if agent_audit >= AGENT_AUDIT_INTERVAL:
                     agent_audit = 0
                     await self._scan_agent_surfaces()
+
+                if event_dispatch >= EVENT_DISPATCH_INTERVAL:
+                    event_dispatch = 0
+                    await self._dispatch_events()
 
             except asyncio.CancelledError:
                 break
@@ -156,11 +162,12 @@ class BackgroundScheduler:
         empty report regardless.
         """
         try:
-            from core.memory.manager import MemoryManager
+            from datetime import datetime, timezone
+
+            from core.audit import append_audit_event
             from core.ghost.detector import detect_ghost_decisions
             from core.ghost.diff_source import recent_diffs
-            from core.audit import append_audit_event
-            from datetime import datetime, timezone
+            from core.memory.manager import MemoryManager
 
             mm = MemoryManager(str(self.base_dir))
             for project in mm.list_projects():
@@ -221,11 +228,12 @@ class BackgroundScheduler:
         12h without piling up duplicates.
         """
         try:
-            from core.memory.manager import MemoryManager
-            from core.knowledge_decay import get_stale_decisions
-            from core.audit import append_audit_event
             import uuid
             from datetime import datetime, timezone
+
+            from core.audit import append_audit_event
+            from core.knowledge_decay import get_stale_decisions
+            from core.memory.manager import MemoryManager
 
             mm = MemoryManager(str(self.base_dir))
             for project in mm.list_projects():
@@ -335,11 +343,12 @@ class BackgroundScheduler:
         shape as every other per-project scheduled task.
         """
         try:
-            from core.memory.manager import MemoryManager
-            from core.agent_audit.scanner import audit_agent_surface
-            from core.git_integration import get_project_repo_path
-            from core.audit import append_audit_event
             from datetime import datetime, timezone
+
+            from core.agent_audit.scanner import audit_agent_surface
+            from core.audit import append_audit_event
+            from core.git_integration import get_project_repo_path
+            from core.memory.manager import MemoryManager
 
             mm = MemoryManager(str(self.base_dir))
             for project in mm.list_projects():
@@ -391,3 +400,23 @@ class BackgroundScheduler:
                     logger.warning("Agent surface audit failed for %s: %s", project, exc)
         except Exception as exc:
             logger.error("Agent surface audit failed: %s", exc, exc_info=True)
+
+    async def _dispatch_events(self):
+        """Run pending automation event handlers once.
+
+        The dispatcher keeps its own per-handler checkpoints, so this is
+        idempotent and cheap when there is nothing new.
+        """
+        try:
+            from core.event_dispatcher import dispatch_pending
+
+            result = dispatch_pending(base_dir=self.base_dir)
+            if result.processed or result.failed or result.dead_lettered:
+                logger.info(
+                    "Event dispatch: processed=%d failed=%d dead_lettered=%d",
+                    result.processed,
+                    result.failed,
+                    result.dead_lettered,
+                )
+        except Exception as exc:
+            logger.error("Event dispatch failed: %s", exc, exc_info=True)

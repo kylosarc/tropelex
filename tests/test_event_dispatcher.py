@@ -6,6 +6,7 @@ import json
 
 from core.event_dispatcher import Handler, dispatch_pending
 from core.events import emit_event
+from core.scheduler import BackgroundScheduler
 
 
 def _read_jsonl(path):
@@ -88,3 +89,16 @@ class TestDispatch:
         notifications = _read_jsonl(tmp_path / "memory" / "notifications.jsonl")
         assert notifications[0]["type"] == "trigger_failure"
         assert notifications[0]["failed_checks"] == ["check"]
+
+    async def test_scheduler_dispatch_runs_default_handler(self, tmp_path):
+        emit_event(
+            "trigger.run",
+            project="demo",
+            payload={"event": "pre_push", "all_passed": False, "results": []},
+            base_dir=tmp_path,
+        )
+        scheduler = BackgroundScheduler(tmp_path)
+
+        await scheduler._dispatch_events()
+
+        assert (tmp_path / "memory" / "notifications.jsonl").is_file()

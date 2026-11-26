@@ -18,11 +18,11 @@ from core.webhooks.router import (
     _detect_event_type,
     _detect_provider,
     _extract_event_id,
+    _idempotency_store,
     _parse_github_push,
     _parse_gitlab_push,
     _resolve_repo_path,
     _sanitise_project_name,
-    _idempotency_store,
     webhook_router,
 )
 
@@ -406,6 +406,91 @@ class TestWebhookEndpoint:
         assert body["repo"] == "mygroup/myproject"
         assert body["branch"] == "main"
         assert body["commits"] == 1
+
+    async def test_pull_request_event_is_recorded(self, secret):
+        from httpx import ASGITransport, AsyncClient
+
+        payload = {
+            "action": "opened",
+            "pull_request": {
+                "number": 7,
+                "title": "Add event log",
+                "head": {"ref": "events"},
+            },
+            "repository": {"full_name": "octocat/Hello-World"},
+        }
+        raw = json.dumps(payload).encode()
+        headers = {
+            "X-Hub-Signature-256": "sha256=" + _hmac_sha256(raw, secret),
+            "X-GitHub-Event": "pull_request",
+            "X-GitHub-Delivery": "test-pr-001",
+        }
+        with patch("core.webhooks.router.emit_event") as mock_emit:
+            async with AsyncClient(
+                transport=ASGITransport(app=_app()), base_url="http://test"
+            ) as client:
+                resp = await client.post(
+                    "/api/webhooks/git",
+                    content=raw,
+                    headers=headers,
+                )
+
+        assert resp.status_code == 200
+        assert resp.json()["event"] == "pr.opened"
+        assert mock_emit.call_args.args[0] == "pr.opened"
+
+    async def test_workflow_run_failure_is_recorded(self, secret):
+        from httpx import ASGITransport, AsyncClient
+
+        payload = {
+            "action": "completed",
+            "workflow_run": {
+                "conclusion": "failure",
+                "name": "CI & Tests",
+                "head_branch": "main",
+                "id": 123,
+            },
+            "repository": {"full_name": "octocat/Hello-World"},
+        }
+        raw = json.dumps(payload).encode()
+        headers = {
+            "X-Hub-Signature-256": "sha256=" + _hmac_sha256(raw, secret),
+            "X-GitHub-Event": "workflow_run",
+            "X-GitHub-Delivery": "test-ci-001",
+        }
+        with patch("core.webhooks.router.emit_event") as mock_emit:
+            async with AsyncClient(
+                transport=ASGITransport(app=_app()), base_url="http://test"
+            ) as client:
+                resp = await client.post(
+                    "/api/webhooks/git",
+                    content=raw,
+                    headers=headers,
+                )
+
+        assert resp.status_code == 200
+        assert resp.json()["event"] == "ci.failure"
+        assert mock_emit.call_args.args[0] == "ci.failure"
+
+    async def test_push_event_is_recorded(self, signed_github_headers):
+        from httpx import ASGITransport, AsyncClient
+
+        mock_sync = AsyncMock(return_value={"synced": True})
+        with patch("core.webhooks.router.emit_event") as mock_emit, \
+             patch("core.webhooks.router.sync_repo_to_memory", mock_sync), \
+             patch("core.webhooks.router._resolve_repo_path", return_value="/tmp/test-repos/Hello-World"), \
+             patch("core.webhooks.router._get_memory_manager"):
+            async with AsyncClient(
+                transport=ASGITransport(app=_app()), base_url="http://test"
+            ) as client:
+                resp = await client.post(
+                    "/api/webhooks/git",
+                    content=json.dumps(GITHUB_PUSH_PAYLOAD),
+                    headers=signed_github_headers,
+                )
+
+        assert resp.status_code == 200
+        assert mock_emit.call_args.args[0] == "git.push"
 
     async def test_non_push_event_ignored(self, secret):
         """Non-push events (e.g. issues) → 200 with processed=False."""

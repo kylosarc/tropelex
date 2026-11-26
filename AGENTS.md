@@ -43,7 +43,9 @@ tropelex events dispatch # run pending event handlers once
 
 Automation events are appended to `memory/events.jsonl` (gitignored):
 `session.recorded`, `decision.created`, `decision_draft.promoted`,
-`decision_draft.dismissed`, and `trigger.run`. Dispatcher state is
+`decision_draft.dismissed`, `trigger.run`, `git.push`, `ci.failure`,
+`ci.success`, `pr.opened`, `pr.updated`, and `pr.closed`. The scheduler
+dispatches pending handlers once per minute; dispatcher state is
 `memory/event_dispatcher.json`; failed handlers retry, then dead-letter to
 `memory/event_dead_letter.jsonl`.
 
