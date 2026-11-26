@@ -889,6 +889,16 @@ export TROPELEX_ALLOWED_HOSTS="your-machine.your-tailnet.ts.net:8443"
 tropelex up
 ```
 
+If a client has trouble with Tailscale's HTTPS certificate or MagicDNS, add a
+tailnet-only HTTP listener:
+
+```bash
+tailscale serve --bg --yes --http=8080 http://127.0.0.1:8766
+```
+
+Then open `http://your-machine.your-tailnet.ts.net:8080/`. Tailscale still
+encrypts the traffic between tailnet devices.
+
 `tailscale serve` is tailnet-only. Do not use `tailscale funnel` for Tropelex
 unless you intentionally want the dashboard reachable from the public
 internet.
