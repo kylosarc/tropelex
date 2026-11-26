@@ -86,6 +86,18 @@ def cleanup_test_projects():
 
 
 @pytest.fixture(autouse=True)
+def _isolate_event_log(tmp_path, monkeypatch):
+    """Keep the append-only event log out of the real memory directory.
+
+    Several tests exercise real decision/session/trigger write paths that emit
+    events. Without this, the developer's `memory/events.jsonl` fills with
+    test_* projects after every suite run.
+    """
+    monkeypatch.setattr("core.events.DEFAULT_BASE_DIR", tmp_path)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _reset_rate_limits():
     """Reset the FastAPI app's in-memory rate limiter between tests.
 
