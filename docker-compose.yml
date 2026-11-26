@@ -1,0 +1,22 @@
+services:
+  tropelex:
+    build: .
+    ports:
+      - "8766:8766"
+    environment:
+      TROPELEX_HOST: "0.0.0.0"
+      TROPELEX_PORT: "8766"
+      TROPELEX_ALLOWED_HOSTS: "localhost:8766,127.0.0.1:8766"
+    volumes:
+      - ./memory:/app/memory
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8766/api/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

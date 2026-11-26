@@ -156,6 +156,28 @@ pip install -e .           # installs the `tropelex` command
 
 ---
 
+## Docker
+
+```bash
+docker build -t tropelex .
+docker run --rm -p 8766:8766 \
+  --env-file .env \
+  -v "$PWD/memory:/app/memory" \
+  tropelex
+```
+
+Or use Compose:
+
+```bash
+docker compose up --build
+```
+
+The image binds `0.0.0.0:8766`; the host port mapping keeps the local URL at
+`http://localhost:8766`. The `memory/` bind mount preserves project state
+across container restarts.
+
+---
+
 ## Quick Start
 
 ### 1. Set your API key

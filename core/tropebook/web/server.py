@@ -7744,7 +7744,15 @@ async def suggest_feed_query_rewrite(feed_id: str, project: str = Query("", max_
     return {"suggested": True, "original_query": feed.query, "rewritten_query": rewritten.strip()}
 
 
+def _server_host() -> str:
+    return os.environ.get("TROPELEX_HOST", "127.0.0.1")
+
+
+def _server_port() -> int:
+    return int(os.environ.get("TROPELEX_PORT", "8766"))
+
+
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="127.0.0.1", port=8766, reload=False)
+    uvicorn.run(app, host=_server_host(), port=_server_port(), reload=False)

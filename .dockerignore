@@ -1,0 +1,17 @@
+.git
+.gitignore
+.env
+.venv
+mcp_server/.venv
+memory
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.tmp
+node_modules
+*.log
+pr_changes.diff
+session-report-*.html
