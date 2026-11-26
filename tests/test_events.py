@@ -67,6 +67,28 @@ class TestEventEndpoint:
         assert "events" in body
         assert body["count"] == len(body["events"])
 
+    def test_dispatch_endpoint_returns_summary(self, monkeypatch):
+        from types import SimpleNamespace
+
+        monkeypatch.setattr(
+            "core.event_dispatcher.dispatch_pending",
+            lambda **kwargs: SimpleNamespace(
+                to_dict=lambda: {
+                    "handlers": ["h"],
+                    "processed": 1,
+                    "failed": 0,
+                    "dead_lettered": 0,
+                    "errors": [],
+                }
+            ),
+        )
+        client = TestClient(app)
+
+        response = client.post("/api/events/dispatch")
+
+        assert response.status_code == 200
+        assert response.json()["processed"] == 1
+
     def test_decision_write_emits_event(self, monkeypatch):
         client = TestClient(app)
         project = f"test_events_{uuid.uuid4().hex[:8]}"

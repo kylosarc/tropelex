@@ -189,6 +189,27 @@ def cmd_drafts(args: list[str]) -> int:
 
 
 def cmd_events(args: list[str]) -> int:
+    if args and args[0] == "dispatch":
+        parser = argparse.ArgumentParser(prog="tropelex events dispatch")
+        parser.add_argument("--max-attempts", type=int, default=3)
+        parsed = parser.parse_args(args[1:])
+        try:
+            result = _api(
+                "POST",
+                f"/api/events/dispatch?max_attempts={max(1, min(parsed.max_attempts, 10))}",
+            )
+        except RuntimeError as exc:
+            print(f"Tropelex events dispatch: {exc}", file=sys.stderr)
+            return 1
+        print(
+            f"processed={result.get('processed', 0)} "
+            f"failed={result.get('failed', 0)} "
+            f"dead_lettered={result.get('dead_lettered', 0)}"
+        )
+        for error in result.get("errors", []):
+            print(f"  {error}", file=sys.stderr)
+        return 0
+
     parser = argparse.ArgumentParser(prog="tropelex events")
     parser.add_argument("--project")
     parser.add_argument("--type", dest="event_type")
@@ -374,6 +395,7 @@ Commands:
   drafts promote     Promote a draft through the normal safety-gated path
   drafts dismiss     Dismiss a draft
   events             Show the append-only automation event log
+  events dispatch    Run pending event handlers once
   tropebook <args>   Use the original Trobeook CLI (add/search/list/import/...)
 
 Examples:
@@ -385,6 +407,7 @@ Examples:
   tropelex drafts promote ab12cd34ef56 --category general
   tropelex drafts dismiss ab12cd34ef56
   tropelex events --limit 20
+  tropelex events dispatch
   tropelex tropebook search "agent memory"
 """
     )

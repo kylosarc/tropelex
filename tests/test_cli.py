@@ -189,6 +189,22 @@ class TestEvents:
         assert "Tropelex" in out
         assert "d1" in out
 
+    def test_events_dispatch_prints_summary(self, monkeypatch, capsys):
+        monkeypatch.setattr(
+            cli,
+            "_api",
+            lambda method, path: {
+                "processed": 2,
+                "failed": 0,
+                "dead_lettered": 0,
+                "errors": [],
+            },
+        )
+
+        assert cli.cmd_events(["dispatch"]) == 0
+        out = capsys.readouterr().out
+        assert "processed=2" in out
+
     def test_events_api_error_returns_nonzero(self, monkeypatch, capsys):
         monkeypatch.setattr(
             cli,

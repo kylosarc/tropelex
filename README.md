@@ -237,6 +237,16 @@ tropelex events --type decision.created --limit 20
 Current event types include `session.recorded`, `decision.created`,
 `decision_draft.promoted`, `decision_draft.dismissed`, and `trigger.run`.
 
+A persistent dispatcher runs registered handlers with per-handler checkpoints:
+
+```bash
+tropelex events dispatch
+```
+
+Handlers retry on the next dispatch. After three attempts, an event is written
+to `memory/event_dead_letter.jsonl` and the checkpoint advances. The default
+handler writes failed `trigger.run` checks to `memory/notifications.jsonl`.
+
 ---
 
 ## Workflow

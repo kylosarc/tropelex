@@ -536,6 +536,19 @@ async def list_events_endpoint(
     return {"events": events, "count": len(events)}
 
 
+@app.post("/api/events/dispatch")
+async def dispatch_events_endpoint(
+    max_attempts: int = Query(3, ge=1, le=10),
+):
+    """Run pending event handlers once and return a summary."""
+    from core.event_dispatcher import dispatch_pending
+
+    return dispatch_pending(
+        base_dir=BASE_DIR,
+        max_attempts=max_attempts,
+    ).to_dict()
+
+
 @app.get("/api/tests/count")
 async def get_test_suite_count(project: str = Query("", max_length=100)):
     """Real pytest test count via `--collect-only` -- replaces the

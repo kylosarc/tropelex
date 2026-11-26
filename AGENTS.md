@@ -38,11 +38,14 @@ tropelex hooks install   # install tracked .githooks for this repo
 tropelex doctor          # verify deps, server, hooks, plugin, MCP launcher
 tropelex drafts list     # review passively captured decision drafts
 tropelex events          # inspect the automation event log
+tropelex events dispatch # run pending event handlers once
 ```
 
 Automation events are appended to `memory/events.jsonl` (gitignored):
 `session.recorded`, `decision.created`, `decision_draft.promoted`,
-`decision_draft.dismissed`, and `trigger.run`.
+`decision_draft.dismissed`, and `trigger.run`. Dispatcher state is
+`memory/event_dispatcher.json`; failed handlers retry, then dead-letter to
+`memory/event_dead_letter.jsonl`.
 
 The project-local OpenCode V2 plugin at
 `.opencode/plugins/tropelex/index.ts` injects context automatically and

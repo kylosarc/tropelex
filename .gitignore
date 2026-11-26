@@ -19,6 +19,9 @@ htmlcov/
 memory/tropebook/*.json
 memory/*.json
 memory/events.jsonl
+memory/event_dispatcher.json
+memory/event_dead_letter.jsonl
+memory/notifications.jsonl
 memory/deep_research/
 memory/embeddings/
 memory/prefetch/

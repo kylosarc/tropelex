@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import uuid
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -36,20 +37,12 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def read_events(
-    *,
-    base_dir: Path | str | None = None,
-    project: str | None = None,
-    event_type: str | None = None,
-    limit: int = 50,
-) -> list[dict[str, Any]]:
-    """Read recent events, newest last, with optional project/type filters."""
+def iter_events(*, base_dir: Path | str | None = None) -> Iterator[dict[str, Any]]:
+    """Yield parsed events in append order. Malformed lines are skipped."""
     path = _events_path(base_dir)
     if not path.is_file():
-        return []
+        return
 
-    bounded = max(1, min(int(limit), MAX_READ))
-    events: list[dict[str, Any]] = []
     try:
         with path.open("r", encoding="utf-8") as fh:
             for line in fh:
@@ -60,17 +53,29 @@ def read_events(
                     event = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if not isinstance(event, dict):
-                    continue
-                if project is not None and event.get("project") != project:
-                    continue
-                if event_type is not None and event.get("type") != event_type:
-                    continue
-                events.append(event)
+                if isinstance(event, dict):
+                    yield event
     except OSError as exc:
         logger.warning("Could not read event log %s: %s", path, exc)
-        return []
+        return
 
+
+def read_events(
+    *,
+    base_dir: Path | str | None = None,
+    project: str | None = None,
+    event_type: str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """Read recent events, newest last, with optional project/type filters."""
+    bounded = max(1, min(int(limit), MAX_READ))
+    events: list[dict[str, Any]] = []
+    for event in iter_events(base_dir=base_dir):
+        if project is not None and event.get("project") != project:
+            continue
+        if event_type is not None and event.get("type") != event_type:
+            continue
+        events.append(event)
     return events[-bounded:]
 
 
