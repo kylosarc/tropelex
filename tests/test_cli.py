@@ -166,6 +166,40 @@ class TestDrafts:
         assert "401" in capsys.readouterr().err
 
 
+class TestEvents:
+    def test_events_prints_rows(self, monkeypatch, capsys):
+        monkeypatch.setattr(
+            cli,
+            "_api",
+            lambda method, path: {
+                "events": [
+                    {
+                        "timestamp": "2026-01-01T00:00:00Z",
+                        "type": "decision.created",
+                        "project": "Tropelex",
+                        "payload": {"decision_id": "d1"},
+                    }
+                ]
+            },
+        )
+
+        assert cli.cmd_events(["--limit", "5"]) == 0
+        out = capsys.readouterr().out
+        assert "decision.created" in out
+        assert "Tropelex" in out
+        assert "d1" in out
+
+    def test_events_api_error_returns_nonzero(self, monkeypatch, capsys):
+        monkeypatch.setattr(
+            cli,
+            "_api",
+            lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")),
+        )
+
+        assert cli.cmd_events([]) == 1
+        assert "down" in capsys.readouterr().err
+
+
 class TestTropebookDelegation:
     def test_explicit_tropebook_command(self, monkeypatch):
         captured = []

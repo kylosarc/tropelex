@@ -226,6 +226,17 @@ The git hooks are tracked in `.githooks/` and installed with
 `core.hooksPath`, so a fresh clone gets the same automation instead of relying
 on an untracked local `.git/hooks/pre-push`.
 
+Automation activity is appended to `memory/events.jsonl` (gitignored) and can
+be inspected with:
+
+```bash
+tropelex events
+tropelex events --type decision.created --limit 20
+```
+
+Current event types include `session.recorded`, `decision.created`,
+`decision_draft.promoted`, `decision_draft.dismissed`, and `trigger.run`.
+
 ---
 
 ## Workflow
@@ -868,6 +879,7 @@ The top-level `tropelex` command orchestrates the local install:
 | `tropelex drafts list` | List passively captured decision drafts |
 | `tropelex drafts promote <id> --category general` | Promote a draft through the safety-gated decision path |
 | `tropelex drafts dismiss <id>` | Dismiss a draft |
+| `tropelex events` | Show the append-only automation event log |
 | `tropelex tropebook <args>` | Use the citation-library CLI |
 
 The original Trobeook commands remain available under the `tropebook`

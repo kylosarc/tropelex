@@ -18,6 +18,7 @@ htmlcov/
 .vscode/
 memory/tropebook/*.json
 memory/*.json
+memory/events.jsonl
 memory/deep_research/
 memory/embeddings/
 memory/prefetch/

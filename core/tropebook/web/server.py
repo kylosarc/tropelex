@@ -518,6 +518,24 @@ async def health():
     return {"status": "ok", "version": APP_VERSION}
 
 
+@app.get("/api/events")
+async def list_events_endpoint(
+    project: str | None = None,
+    event_type: str | None = Query(None, alias="type"),
+    limit: int = Query(50, ge=1, le=500),
+):
+    """Read the append-only automation event log, newest last."""
+    from core.events import read_events
+
+    events = read_events(
+        base_dir=BASE_DIR,
+        project=project,
+        event_type=event_type,
+        limit=limit,
+    )
+    return {"events": events, "count": len(events)}
+
+
 @app.get("/api/tests/count")
 async def get_test_suite_count(project: str = Query("", max_length=100)):
     """Real pytest test count via `--collect-only` -- replaces the
@@ -1567,6 +1585,19 @@ async def add_decision(project: str, data: DecisionCreate):
         decision_hash=decision_entry["decision_hash"],
     )
     mm.save_project_memory(project, memory)
+    from core.events import emit_event
+
+    emit_event(
+        "decision.created",
+        project=project,
+        actor=data.agent_name,
+        payload={
+            "decision_id": decision_entry["id"],
+            "risk_level": safety_metadata.get("risk_level", "low"),
+            "safety_category": safety_metadata.get("safety_category"),
+        },
+        idempotency_key=f"decision:{decision_entry['id']}",
+    )
     _emit_telemetry("OK", f"Decision captured in {project}")
     return {"added": True, "decision": decision_entry}
 
@@ -6219,6 +6250,20 @@ async def record_session(project: str, req: SessionRecordRequest):
             fresh_memory["last_updated"] = datetime.now(timezone.utc).isoformat()
             mm.save_project_memory(project, fresh_memory)
 
+    from core.events import emit_event
+
+    session_id = result.get("session_id")
+    emit_event(
+        "session.recorded",
+        project=project,
+        actor=req.agent_name,
+        payload={
+            "session_id": session_id,
+            "summary_chars": len(req.summary),
+            "decision_drafts_added": drafts_added,
+        },
+        idempotency_key=f"session:{session_id}" if session_id else None,
+    )
     _emit_telemetry("OK", f"Session recorded for {project}")
     return {
         **result,
@@ -6277,6 +6322,16 @@ async def dismiss_decision_draft_endpoint(
     )
     memory["last_updated"] = datetime.now(timezone.utc).isoformat()
     mm.save_project_memory(project, memory)
+
+    from core.events import emit_event
+
+    emit_event(
+        "decision_draft.dismissed",
+        project=project,
+        actor=agent_name,
+        payload={"draft_id": draft_id},
+        idempotency_key=f"draft-dismiss:{draft_id}",
+    )
     return {"dismissed": True, "draft": draft}
 
 
@@ -6335,6 +6390,19 @@ async def promote_decision_draft_endpoint(
     if promoted is not None:
         fresh_memory["last_updated"] = datetime.now(timezone.utc).isoformat()
         mm.save_project_memory(project, fresh_memory)
+
+    from core.events import emit_event
+
+    emit_event(
+        "decision_draft.promoted",
+        project=project,
+        actor=body.agent_name,
+        payload={
+            "draft_id": draft_id,
+            "decision_id": result["decision"]["id"],
+        },
+        idempotency_key=f"draft-promote:{draft_id}",
+    )
     return {"promoted": True, "decision": result["decision"], "draft": promoted}
 
 

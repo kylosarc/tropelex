@@ -188,6 +188,46 @@ def cmd_drafts(args: list[str]) -> int:
     return 2
 
 
+def cmd_events(args: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="tropelex events")
+    parser.add_argument("--project")
+    parser.add_argument("--type", dest="event_type")
+    parser.add_argument("--limit", type=int, default=20)
+    parsed = parser.parse_args(args)
+
+    params = {"limit": max(1, min(parsed.limit, 500))}
+    if parsed.project:
+        params["project"] = parsed.project
+    if parsed.event_type:
+        params["type"] = parsed.event_type
+
+    try:
+        response = _api(
+            "GET",
+            "/api/events?" + urllib.parse.urlencode(params),
+        )
+    except RuntimeError as exc:
+        print(f"Tropelex events: {exc}", file=sys.stderr)
+        return 1
+
+    events = response.get("events", [])
+    if not events:
+        print("No events recorded.")
+        return 0
+
+    for event in events:
+        payload = json.dumps(event.get("payload", {}), sort_keys=True)
+        if len(payload) > 180:
+            payload = payload[:177] + "..."
+        print(
+            f"{event.get('timestamp', '')} "
+            f"[{event.get('type', '?')}] "
+            f"{event.get('project', '') or '-'} "
+            f"{payload}"
+        )
+    return 0
+
+
 def cmd_status(args: list[str]) -> int:
     health = _health()
     if not health:
@@ -333,6 +373,7 @@ Commands:
   drafts list        List passively captured decision drafts
   drafts promote     Promote a draft through the normal safety-gated path
   drafts dismiss     Dismiss a draft
+  events             Show the append-only automation event log
   tropebook <args>   Use the original Trobeook CLI (add/search/list/import/...)
 
 Examples:
@@ -343,6 +384,7 @@ Examples:
   tropelex drafts list
   tropelex drafts promote ab12cd34ef56 --category general
   tropelex drafts dismiss ab12cd34ef56
+  tropelex events --limit 20
   tropelex tropebook search "agent memory"
 """
     )
@@ -365,6 +407,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_hooks(rest)
     if command == "drafts":
         return cmd_drafts(rest)
+    if command == "events":
+        return cmd_events(rest)
     if command == "tropebook":
         return cmd_tropebook(rest)
 

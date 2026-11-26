@@ -36,7 +36,13 @@ Tropelex is a persistent memory system that stores:
 tropelex up              # start the local server if needed
 tropelex hooks install   # install tracked .githooks for this repo
 tropelex doctor          # verify deps, server, hooks, plugin, MCP launcher
+tropelex drafts list     # review passively captured decision drafts
+tropelex events          # inspect the automation event log
 ```
+
+Automation events are appended to `memory/events.jsonl` (gitignored):
+`session.recorded`, `decision.created`, `decision_draft.promoted`,
+`decision_draft.dismissed`, and `trigger.run`.
 
 The project-local OpenCode V2 plugin at
 `.opencode/plugins/tropelex/index.ts` injects context automatically and

@@ -54,6 +54,26 @@ def main(argv: list[str]) -> int:
         memory_manager = MemoryManager()
         project = _resolve_project(repo_path, memory_manager)
         record_trigger_run(project, memory_manager, event, results)
+
+        from core.events import emit_event
+
+        emit_event(
+            "trigger.run",
+            project=project,
+            actor="trigger-cli",
+            payload={
+                "event": event,
+                "all_passed": all(r.passed for r in results),
+                "results": [
+                    {
+                        "name": r.name,
+                        "passed": r.passed,
+                        "severity": r.severity,
+                    }
+                    for r in results
+                ],
+            },
+        )
     except Exception as exc:  # noqa: BLE001 - persistence is best-effort
         print(f"[WARN] could not persist trigger run: {exc}", file=sys.stderr)
 
