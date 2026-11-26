@@ -1,11 +1,17 @@
 """Tests for core.plugins.loader — plugin discovery and manifest validation."""
 
 import json
-import pytest
 from pathlib import Path
 
-from core.plugins.loader import discover_plugins, validate_manifest
+import pytest
 
+from core.plugins.hooks import HookRegistry
+from core.plugins.loader import (
+    discover_plugins,
+    load_plugin,
+    load_plugins,
+    validate_manifest,
+)
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -146,3 +152,127 @@ class TestValidateManifest:
         data = {**self.VALID, "hooks": original}
         result = validate_manifest(data, self.PATH)
         assert result["hooks"] is not original
+
+
+# ---------------------------------------------------------------------------
+# load_plugin / load_plugins
+# ---------------------------------------------------------------------------
+
+def _write_plugin_module(directory: Path, source: str) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "plugin.py").write_text(source)
+
+
+class TestLoadPlugin:
+    def test_loads_plugin_from_sibling_module(self, plugins_root):
+        plugin_dir = plugins_root / "alpha"
+        _write_manifest(plugin_dir, {
+            "name": "alpha",
+            "version": "1.0.0",
+            "hooks": ["post_save"],
+            "entry_point": "plugin:register",
+        })
+        _write_plugin_module(plugin_dir, """
+def register(registry):
+    registry.register_hook(
+        "post_save", lambda ctx: {**ctx, "loaded": True}, hook_type="after"
+    )
+""")
+
+        registry = HookRegistry()
+        result = load_plugin(discover_plugins(str(plugins_root))[0], registry)
+
+        assert result.loaded is True
+        assert result.error is None
+        assert registry.has_hooks("post_save")
+
+    @pytest.mark.asyncio
+    async def test_loaded_hook_actually_fires(self, plugins_root):
+        plugin_dir = plugins_root / "alpha"
+        _write_manifest(plugin_dir, {
+            "name": "alpha",
+            "version": "1.0.0",
+            "hooks": ["post_save"],
+            "entry_point": "plugin:register",
+        })
+        _write_plugin_module(plugin_dir, """
+def register(registry):
+    registry.register_hook(
+        "post_save", lambda ctx: {**ctx, "loaded": True}, hook_type="after"
+    )
+""")
+
+        registry = HookRegistry()
+        load_plugin(discover_plugins(str(plugins_root))[0], registry)
+        result = await registry.execute_hooks("post_save", {}, hook_type="after")
+
+        assert result["loaded"] is True
+
+    def test_missing_module_returns_error_not_raise(self, plugins_root):
+        plugin_dir = plugins_root / "broken"
+        _write_manifest(plugin_dir, {
+            "name": "broken",
+            "version": "1.0.0",
+            "hooks": [],
+            "entry_point": "does_not_exist:register",
+        })
+
+        result = load_plugin(discover_plugins(str(plugins_root))[0], HookRegistry())
+
+        assert result.loaded is False
+        assert result.error is not None
+
+    def test_non_callable_entry_point_returns_error(self, plugins_root):
+        plugin_dir = plugins_root / "bad_entry"
+        _write_manifest(plugin_dir, {
+            "name": "bad_entry",
+            "version": "1.0.0",
+            "hooks": [],
+            "entry_point": "plugin:not_callable",
+        })
+        _write_plugin_module(plugin_dir, "not_callable = 42\n")
+
+        result = load_plugin(discover_plugins(str(plugins_root))[0], HookRegistry())
+
+        assert result.loaded is False
+        assert "not a callable" in result.error
+
+    def test_load_plugins_loads_every_valid_manifest(self, plugins_root):
+        for name in ("alpha", "beta"):
+            plugin_dir = plugins_root / name
+            _write_manifest(plugin_dir, {
+                "name": name,
+                "version": "1.0.0",
+                "hooks": ["post_save"],
+                "entry_point": "plugin:register",
+            })
+            _write_plugin_module(plugin_dir, """
+def register(registry):
+    registry.register_hook("post_save", lambda ctx: ctx)
+""")
+
+        results = load_plugins(str(plugins_root), HookRegistry())
+
+        assert [r.name for r in results] == ["alpha", "beta"]
+        assert all(r.loaded for r in results)
+
+    def test_discovered_manifest_includes_directory(self, plugins_root):
+        plugin_dir = plugins_root / "alpha"
+        _write_manifest(plugin_dir, {
+            "name": "alpha",
+            "version": "1.0.0",
+            "hooks": [],
+            "entry_point": "plugin:register",
+        })
+
+        manifest = discover_plugins(str(plugins_root))[0]
+
+        assert manifest["directory"] == str(plugin_dir)
+
+    def test_repository_example_plugin_loads(self):
+        plugins_dir = Path(__file__).parent.parent / "plugins"
+
+        results = load_plugins(str(plugins_dir), HookRegistry())
+
+        example = next(r for r in results if r.name == "example")
+        assert example.loaded is True

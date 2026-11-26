@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Fast pre-commit checks. Keep this deliberately lightweight.
+set -euo pipefail
+
+if [ "${TROPELEX_SKIP_HOOKS:-0}" = "1" ]; then
+  exit 0
+fi
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+if git diff --cached --name-only | grep -qE '(^|/)\.env$'; then
+  echo "❌ .env is staged. Unstage it before committing." >&2
+  exit 1
+fi
+
+if [ -x "$repo_root/.venv/bin/python" ]; then
+  PYTHON="$repo_root/.venv/bin/python"
+else
+  PYTHON="${PYTHON:-python3}"
+fi
+
+mapfile -t changed_py < <(git diff --cached --name-only --diff-filter=ACM | grep -E '\.py$' || true)
+if [ "${#changed_py[@]}" -gt 0 ]; then
+  echo "  Checking staged Python syntax..."
+  "$PYTHON" -m py_compile "${changed_py[@]}"
+fi
+
+exit 0

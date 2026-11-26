@@ -6,8 +6,8 @@ import json
 import sys
 
 
-def main():
-    args = sys.argv[1:]
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
     if not args:
         print_help()
         return

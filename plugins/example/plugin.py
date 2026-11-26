@@ -34,6 +34,6 @@ def register(registry) -> None:  # pragma: no cover — example code
         )
         return context
 
-    registry.register("post_save", "after", _on_session_start)
-    registry.register("post_save", "after", _on_decision_recorded)
+    registry.register_hook("post_save", _on_session_start, hook_type="after")
+    registry.register_hook("post_save", _on_decision_recorded, hook_type="after")
     logger.info("[example-plugin] Registered hooks: post_save (after)")

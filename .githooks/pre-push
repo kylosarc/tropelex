@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Pre-push: run tests and blocking trigger checks. This hook is allowed to
+# stop a push; that is the whole point of moving it into the repository.
+set -euo pipefail
+
+if [ "${TROPELEX_SKIP_HOOKS:-0}" = "1" ]; then
+  exit 0
+fi
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+if [ -x "$repo_root/.venv/bin/python" ]; then
+  PYTHON="$repo_root/.venv/bin/python"
+else
+  PYTHON="${PYTHON:-python3}"
+fi
+
+echo "🔍 Running pre-push checks..."
+
+test_cmd="${TROPELEX_TEST_CMD:-$PYTHON -m pytest tests/ -x -q --tb=no}"
+if ! bash -c "$test_cmd"; then
+  echo "❌ Tests failed. Fix failing tests before pushing." >&2
+  exit 1
+fi
+echo "  ✅ Tests pass"
+
+trigger_cmd="${TROPELEX_TRIGGER_CMD:-$PYTHON -m core.triggers.cli pre_push}"
+if ! bash -c "$trigger_cmd"; then
+  echo "❌ Trigger checks failed. Fix blocking findings before pushing." >&2
+  exit 1
+fi
+
+echo "✅ Pre-push checks passed"
+exit 0

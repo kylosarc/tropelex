@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "tropelex"
 version = "1.2.0"
@@ -26,7 +30,10 @@ adapters = [
 ]
 
 [project.scripts]
-tropelex = "core.tropebook.cli:main"
+tropelex = "core.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["core*", "adapters*", "scripts*"]
 
 [tool.ruff]
 line-length = 100

@@ -147,9 +147,11 @@ cd tropelex
 # With uv (recommended)
 uv venv
 uv pip install -r requirements.txt
+uv pip install -e .        # installs the `tropelex` command
 
 # Or with pip
 pip install -r requirements.txt
+pip install -e .           # installs the `tropelex` command
 ```
 
 ---
@@ -188,6 +190,41 @@ Visit **http://localhost:8766** in your browser.
 ### 4. (Optional) Use the Prompt Hijacker
 
 Visit **http://localhost:8766/hijacker**. Paste any verbose prompt and get it AI-compressed in one click.
+
+---
+
+## Automation Quick Start
+
+Tropelex is designed to fade into the background once it is wired up:
+
+```bash
+source .venv/bin/activate   # or use .venv/bin/tropelex / uv run tropelex
+
+# Start the server if it is not already running
+tropelex up
+
+# Install tracked git hooks (pre-commit, post-commit, pre-push, post-merge)
+tropelex hooks install
+
+# Verify dependencies, server, hooks, plugin, and MCP launcher
+tropelex doctor
+```
+
+The project-local OpenCode V2 plugin lives at
+`.opencode/plugins/tropelex/index.ts`. It injects project context before model
+requests and records a compact session summary plus friction scan when a
+session goes idle.
+
+> **Upgrading from the old plugin?** Remove the V1 plugin at
+> `~/.config/opencode/plugins/tropelex.js` (and its old `plugin` entry) so the
+> V2 plugin is the only Tropelex plugin loaded.
+>
+> **Using Tropelex from other projects?** Copy or symlink
+> `.opencode/plugins/tropelex/` into `~/.config/opencode/plugins/tropelex/`.
+
+The git hooks are tracked in `.githooks/` and installed with
+`core.hooksPath`, so a fresh clone gets the same automation instead of relying
+on an untracked local `.git/hooks/pre-push`.
 
 ---
 
@@ -739,15 +776,26 @@ Auto-detects from: projectile → `vc-root-dir` → directory name fallback. Ove
 
 ## OpenCode Integration
 
-Slash commands and a startup hook for using Tropelex from inside [OpenCode](https://opencode.ai). Defined in [`.opencode/`](.opencode/): the plugin itself is [`plugins/tropelex.js`](plugins/tropelex.js).
+The supported integration is the OpenCode V2 plugin at
+[`.opencode/plugins/tropelex/index.ts`](.opencode/plugins/tropelex/index.ts).
+It injects project context before model requests and records a compact
+session summary plus friction scan on `session.idle`.
 
-**Setup required.** OpenCode only loads plugins it's told about:
+Install it globally for use in every project:
 
 ```bash
-cp plugins/tropelex.js ~/.config/opencode/plugins/tropelex.js
+mkdir -p ~/.config/opencode/plugins
+cp -a .opencode/plugins/tropelex ~/.config/opencode/plugins/tropelex
 ```
 
-Then add `"tropelex"` to the `"plugin"` array in `~/.config/opencode/opencode.json` (and `opencode.jsonc`, if present). Restart OpenCode. If commands aren't showing in the command palette, this step is almost always why.
+No `opencode.json` entry is required: OpenCode auto-discovers plugin
+directories under `~/.config/opencode/plugins/`. Restart OpenCode after
+copying so it reloads the plugin.
+
+Project name auto-detects from the workspace directory; override with
+`TROPELEX_PROJECT`. `TROPELEX_URL` defaults to `http://localhost:8766`.
+
+The slash commands remain available for explicit control:
 
 | Command | What it does |
 |---|---|
@@ -757,27 +805,30 @@ Then add `"tropelex"` to the `"plugin"` array in `~/.config/opencode/opencode.js
 | `/tropelex-context` | Run raw queries against project memory, insights, and recent decisions |
 | `/tropelex-up` | Create/update a project's memory record |
 
-Project name auto-detects from the workspace folder name or git remote; override with `TROPELEX_PROJECT`. The startup hook also compresses prompts over a configurable length and injects project context automatically. See `plugins/tropelex.js`'s header for all env vars (`TROPELEX_URL`, `TROPELEX_COMPRESS_MIN`, `TROPELEX_INJECT_CONTEXT`).
+> The old V1 plugin file `plugins/tropelex.js` is deprecated. Do not install it.
 
 ## CLI Reference
 
-A local command-line interface for the Tropebook citation library (`core/tropebook/cli.py`, installed as the `tropelex` command). Operates directly on local storage. Doesn't require the server running.
+The top-level `tropelex` command orchestrates the local install:
 
 | Command | What it does |
 |---|---|
-| `tropelex add <title> <url> [summary]` | Add a citation |
-| `tropelex search <query>` | Search the knowledge base |
-| `tropelex list [tag]` | List all citations, or filter by tag |
-| `tropelex import <file>` | Import citations from a JSON or markdown file |
-| `tropelex stats` | Show knowledge base stats |
-| `tropelex link <url1> <url2> <rel>` | Add a relationship between two citations |
+| `tropelex up` | Start the server if it is not already running |
+| `tropelex status` | Show server health and version |
+| `tropelex doctor` | Check dependencies, server, hooks, plugin, and MCP launcher |
+| `tropelex hooks install` | Install the tracked `.githooks/` into the current repo |
+| `tropelex tropebook <args>` | Use the citation-library CLI |
+
+The original Trobeook commands remain available under the `tropebook`
+subcommand:
 
 ```bash
-tropelex add "Python Docs" "https://docs.python.org" "Official Python docs"
-tropelex search "machine learning"
+tropelex tropebook add "Python Docs" "https://docs.python.org" "Official Python docs"
+tropelex tropebook search "machine learning"
 ```
 
-If `tropelex` isn't on `PATH`: `python -m core.tropebook.cli <command>`.
+If `tropelex` isn't on `PATH`, activate the venv or use
+`.venv/bin/tropelex` / `uv run tropelex`.
 
 ## MCP Server
 
@@ -926,8 +977,8 @@ This project is Linux-native. No Windows paths are hardcoded. To migrate:
 
 1. Clone or copy the project to your Linux home
 2. Create `.env` with your API keys
-3. `uv venv && uv pip install -r requirements.txt`
-4. `uv run python -m core.tropebook.web.server`
+3. `uv venv && uv pip install -r requirements.txt && uv pip install -e .`
+4. `tropelex up` (or `uv run python -m core.tropebook.web.server`)
 
 ---
 
@@ -949,7 +1000,7 @@ Two different things are versioned independently. Know which one you're checking
 There's no package manager entry to reverse.  Tropelex is a git clone plus a couple of local venvs and config files. Deleting the cloned directory removes everything Tropelex ever wrote *inside* it: all `memory/` runtime state, `.env` secrets, both venvs (`.venv`, `mcp_server/.venv`). What it doesn't remove is anything an integration wrote *outside* the repo, since only you know you set those up:
 
 - **Claude Code / MCP.** If you only ever used the committed, project-scoped `.mcp.json` (the default: Claude Code picks it up automatically when you open the repo), there's nothing to clean up. It lives inside the repo and is gone the moment you delete it. If you additionally ran `claude mcp add tropelex -- ...` to register it in some *other* project, remove it from there with `claude mcp remove tropelex` (run from that project), or delete the `tropelex` entry from that project's own `.mcp.json`/MCP config by hand.
-- **OpenCode.** Delete `~/.config/opencode/plugins/tropelex.js`, and remove `"tropelex"` from the `"plugin"` array in `~/.config/opencode/opencode.json` (and `opencode.jsonc`, if present).
+- **OpenCode.** Delete `~/.config/opencode/plugins/tropelex/` (the V2 plugin directory). If you still have the old V1 file `~/.config/opencode/plugins/tropelex.js`, delete that too and remove `"tropelex"` from the legacy `"plugin"` array in `~/.config/opencode/opencode.json` (and `opencode.jsonc`, if present).
 - **Emacs.** Remove the `(add-to-list 'load-path "~/Tropelex/emacs")` line (and the `(require 'tropelex-capture)` / `(tropelex-capture-mode 1)` lines below it) from your init file.
 - **VS Code extension.** There is nothing to clean up:`vscode-tropelex/` is loaded straight from the repo via VS Code's Extension Development Host (`F5`). It's not installed as a packaged extension, so there's no separate install location outside the repo.
 

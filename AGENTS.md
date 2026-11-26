@@ -31,6 +31,19 @@ Tropelex is a persistent memory system that stores:
 3. Update project → `/tropelex-up description | tech-stack`
 4. End session → run `/tropelex-end-session` to trigger learning
 
+**Automation quickstart:**
+```bash
+tropelex up              # start the local server if needed
+tropelex hooks install   # install tracked .githooks for this repo
+tropelex doctor          # verify deps, server, hooks, plugin, MCP launcher
+```
+
+The project-local OpenCode V2 plugin at
+`.opencode/plugins/tropelex/index.ts` injects context automatically and
+records a session summary + friction scan on `session.idle`. If an older V1
+plugin exists at `~/.config/opencode/plugins/tropelex.js`, remove it so only
+the V2 plugin is loaded.
+
 ---
 
 ## Tropelex Overview

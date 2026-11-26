@@ -1,0 +1,120 @@
+"""Tests for the top-level tropelex orchestration CLI."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from core import cli
+
+
+class TestStatus:
+    def test_reports_running_server(self, monkeypatch, capsys):
+        monkeypatch.setattr(
+            cli, "_health", lambda *a, **k: {"status": "ok", "version": "1.2.0"}
+        )
+
+        assert cli.cmd_status([]) == 0
+        out = capsys.readouterr().out
+        assert "running" in out
+        assert "1.2.0" in out
+
+    def test_reports_stopped_server(self, monkeypatch, capsys):
+        monkeypatch.setattr(cli, "_health", lambda *a, **k: None)
+
+        assert cli.cmd_status([]) == 1
+        assert "not running" in capsys.readouterr().out
+
+
+class TestUp:
+    def test_does_not_start_when_already_running(self, monkeypatch, capsys):
+        monkeypatch.setattr(cli, "_health", lambda *a, **k: {"status": "ok"})
+        monkeypatch.setattr(
+            cli.subprocess,
+            "Popen",
+            lambda *a, **k: pytest.fail("should not start a second server"),
+        )
+
+        assert cli.cmd_up([]) == 0
+        assert "already running" in capsys.readouterr().out
+
+    def test_starts_server_and_waits_for_health(self, tmp_path, monkeypatch, capsys):
+        health = iter([None, {"status": "ok", "version": "1.2.0"}])
+        monkeypatch.setattr(cli, "_health", lambda *a, **k: next(health, {"status": "ok"}))
+        monkeypatch.setattr(cli, "LOG_PATH", tmp_path / "server.log")
+
+        class FakeProcess:
+            pid = 12345
+
+            def poll(self):
+                return None
+
+        monkeypatch.setattr(cli.subprocess, "Popen", lambda *a, **k: FakeProcess())
+
+        assert cli.cmd_up([]) == 0
+        out = capsys.readouterr().out
+        assert "started" in out
+        assert "12345" in out
+
+
+class TestDoctor:
+    def test_passes_when_all_checks_pass(self, monkeypatch, capsys):
+        monkeypatch.setattr(
+            cli,
+            "_check",
+            lambda label, passed, detail="": True,
+        )
+        monkeypatch.setattr(
+            cli.subprocess,
+            "run",
+            lambda *a, **k: SimpleNamespace(
+                returncode=0, stdout=".githooks\n", stderr=""
+            ),
+        )
+
+        assert cli.cmd_doctor([]) == 0
+        assert "PASS" not in capsys.readouterr().out  # _check is stubbed
+
+    def test_reports_failed_check(self, monkeypatch):
+        monkeypatch.setattr(cli, "_check", lambda label, passed, detail="": False)
+
+        assert cli.cmd_doctor([]) == 1
+
+
+class TestHooks:
+    def test_install_invokes_script(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(
+            cli.subprocess,
+            "run",
+            lambda *a, **k: calls.append((a, k)) or SimpleNamespace(returncode=0),
+        )
+
+        assert cli.cmd_hooks(["install"]) == 0
+        assert calls
+        assert "install_hooks.sh" in calls[0][0][0][1]
+
+    def test_rejects_unknown_subcommand(self, capsys):
+        assert cli.cmd_hooks(["remove"]) == 2
+        assert "usage" in capsys.readouterr().err
+
+
+class TestTropebookDelegation:
+    def test_explicit_tropebook_command(self, monkeypatch):
+        captured = []
+        monkeypatch.setattr(
+            "core.tropebook.cli.main",
+            lambda argv: captured.append(argv) or 0,
+        )
+
+        assert cli.cmd_tropebook(["search", "memory"]) == 0
+        assert captured == [["search", "memory"]]
+
+    def test_unknown_command_falls_back_to_tropebook(self, monkeypatch):
+        captured = []
+        monkeypatch.setattr(
+            "core.tropebook.cli.main",
+            lambda argv: captured.append(argv) or 0,
+        )
+
+        assert cli.main(["add", "Title", "https://example.test"]) == 0
+        assert captured == [["add", "Title", "https://example.test"]]

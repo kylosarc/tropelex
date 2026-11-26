@@ -4,12 +4,20 @@ This directory contains hooks and commands that integrate Tropelex with OpenCode
 
 ## How It Works
 
-### Startup Hook (`hooks/startup.py`): not currently wired up
-This script detects the project name from the directory and loads Tropelex
-context, but OpenCode only auto-runs plugins placed in `.opencode/plugins/`
-using the `@opencode-ai/plugin` SDK (JS/TS): a standalone Python file here
-is never invoked automatically. Use `/tropelex-show-context` manually to get
-the same effect until this is ported to a real plugin.
+### OpenCode V2 plugin (`plugins/tropelex/`)
+The supported automatic integration is `.opencode/plugins/tropelex/index.ts`.
+It uses the current OpenCode V2 API (`Plugin.define`,
+`ctx.session.hook("context", ...)`, `ctx.event.subscribe(...)`) to:
+
+- inject project memory before model requests
+- capture a compact session summary and friction scan on `session.idle`
+
+The old `hooks/startup.py` is kept for reference only. OpenCode does not
+auto-run a standalone Python file from `.opencode/hooks/`, so it is not part
+of the automatic path.
+
+The slash commands below remain available for explicit control, but context
+loading no longer requires running `/tropelex-show-context` manually.
 
 ### Slash Commands
 

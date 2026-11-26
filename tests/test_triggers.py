@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from core.triggers import cli
 from core.triggers.registry import CheckResult, TriggerRegistry
 from core.triggers.tag_gate import SAFETY_CATEGORIES, TagRequiredError, require_tag
 
@@ -99,6 +100,108 @@ class TestRecordTriggerRun:
         assert runs[0]["results"][0]["name"] == "c5"
         assert runs[-1]["results"][0]["name"] == "c54"
         assert all(r["all_passed"] for r in runs)
+
+
+class TestTriggerCli:
+    def test_persists_run_and_returns_zero_when_passed(self, tmp_path, monkeypatch):
+        repo = tmp_path / "MyRepo"
+        repo.mkdir()
+        monkeypatch.chdir(repo)
+
+        class _FakeMM:
+            def list_projects(self):
+                return ["myrepo"]
+
+        persisted = []
+        monkeypatch.setattr(
+            "core.memory.manager.MemoryManager", lambda: _FakeMM()
+        )
+        monkeypatch.setattr(
+            cli.registry,
+            "run",
+            lambda event, context: [
+                CheckResult(name="ok", event=event, passed=True, detail="fine")
+            ],
+        )
+        monkeypatch.setattr(
+            cli,
+            "record_trigger_run",
+            lambda project, mm, event, results: persisted.append(
+                (project, event, [r.name for r in results])
+            ),
+        )
+
+        exit_code = cli.main(["cli", "pre_push"])
+
+        assert exit_code == 0
+        assert persisted == [("myrepo", "pre_push", ["ok"])]
+
+    def test_returns_one_on_blocking_failure(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(
+            "core.memory.manager.MemoryManager",
+            lambda: type("MM", (), {"list_projects": lambda self: []})(),
+        )
+        monkeypatch.setattr(
+            cli.registry,
+            "run",
+            lambda event, context: [
+                CheckResult(
+                    name="blocked",
+                    event=event,
+                    passed=False,
+                    detail="bad",
+                    severity="block",
+                )
+            ],
+        )
+        monkeypatch.setattr(cli, "record_trigger_run", lambda *args: None)
+
+        assert cli.main(["cli", "pre_push"]) == 1
+
+    def test_returns_zero_on_warning_only_failure(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(
+            "core.memory.manager.MemoryManager",
+            lambda: type("MM", (), {"list_projects": lambda self: []})(),
+        )
+        monkeypatch.setattr(
+            cli.registry,
+            "run",
+            lambda event, context: [
+                CheckResult(
+                    name="warning",
+                    event=event,
+                    passed=False,
+                    detail="look",
+                    severity="warn",
+                )
+            ],
+        )
+        monkeypatch.setattr(cli, "record_trigger_run", lambda *args: None)
+
+        assert cli.main(["cli", "pre_push"]) == 0
+
+    def test_persistence_failure_does_not_change_exit_code(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(
+            "core.memory.manager.MemoryManager",
+            lambda: type("MM", (), {"list_projects": lambda self: []})(),
+        )
+        monkeypatch.setattr(
+            cli.registry,
+            "run",
+            lambda event, context: [
+                CheckResult(name="ok", event=event, passed=True, detail="fine")
+            ],
+        )
+
+        def _boom(*args):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(cli, "record_trigger_run", _boom)
+
+        assert cli.main(["cli", "pre_push"]) == 0
 
 
 class TestPrePushChecks:

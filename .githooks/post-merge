@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Post-merge: refresh memory after new commits arrive from a merge.
+set -euo pipefail
+
+if [ "${TROPELEX_SKIP_HOOKS:-0}" = "1" ]; then
+  exit 0
+fi
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+if [ -x "$repo_root/.venv/bin/python" ]; then
+  PYTHON="$repo_root/.venv/bin/python"
+else
+  PYTHON="${PYTHON:-python3}"
+fi
+
+project="${TROPELEX_PROJECT:-$(basename "$repo_root")}"
+sync_cmd="${TROPELEX_SYNC_CMD:-$PYTHON -m scripts.git_sync \"$repo_root\" \"$project\"}"
+
+nohup bash -c "$sync_cmd" >/tmp/tropelex-git-sync.log 2>&1 < /dev/null &
+exit 0

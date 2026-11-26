@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Post-commit: sync committed history into Tropelex memory in the background.
+# Never block the commit or fail it because Tropelex is unavailable.
+set -euo pipefail
+
+if [ "${TROPELEX_SKIP_HOOKS:-0}" = "1" ]; then
+  exit 0
+fi
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+if [ -x "$repo_root/.venv/bin/python" ]; then
+  PYTHON="$repo_root/.venv/bin/python"
+else
+  PYTHON="${PYTHON:-python3}"
+fi
+
+project="${TROPELEX_PROJECT:-$(basename "$repo_root")}"
+sync_cmd="${TROPELEX_SYNC_CMD:-$PYTHON -m scripts.git_sync \"$repo_root\" \"$project\"}"
+
+# Intentionally detached: post-commit must not delay the user's shell or turn
+# a memory-sync failure into a failed commit.
+nohup bash -c "$sync_cmd" >/tmp/tropelex-git-sync.log 2>&1 < /dev/null &
+exit 0
