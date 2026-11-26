@@ -40,9 +40,13 @@ tropelex doctor          # verify deps, server, hooks, plugin, MCP launcher
 
 The project-local OpenCode V2 plugin at
 `.opencode/plugins/tropelex/index.ts` injects context automatically and
-records a session summary + friction scan on `session.idle`. If an older V1
-plugin exists at `~/.config/opencode/plugins/tropelex.js`, remove it so only
-the V2 plugin is loaded.
+records a session summary + friction scan on `session.idle`. Session summaries
+also produce reviewable decision drafts under
+`memory["decision_drafts"]`; promote them through
+`POST /api/memory/{project}/decision-drafts/{draft_id}/promote` so the normal
+safety-category and contradiction gates still apply. If an older V1 plugin
+exists at `~/.config/opencode/plugins/tropelex.js`, remove it so only the V2
+plugin is loaded.
 
 ---
 

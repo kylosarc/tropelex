@@ -795,6 +795,18 @@ copying so it reloads the plugin.
 Project name auto-detects from the workspace directory; override with
 `TROPELEX_PROJECT`. `TROPELEX_URL` defaults to `http://localhost:8766`.
 
+Session summaries are also scanned for decision-shaped phrases. Matches are
+stored as **drafts**, not authoritative decisions:
+
+```bash
+GET  /api/memory/{project}/decision-drafts
+POST /api/memory/{project}/decision-drafts/{draft_id}/promote
+POST /api/memory/{project}/decision-drafts/{draft_id}/dismiss
+```
+
+Promotion goes through the normal `add_decision` path, so it still requires an
+explicit safety category and all contradiction/audit gates apply.
+
 The slash commands remain available for explicit control:
 
 | Command | What it does |

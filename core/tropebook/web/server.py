@@ -6105,6 +6105,20 @@ class SessionRecordRequest(BaseModel):
     session_shape: SessionShapeInput | None = None
 
 
+class DecisionDraftPromote(BaseModel):
+    safety_category: str | None = Field(default=None, max_length=50)
+    context: str | None = Field(default=None, max_length=1000)
+    risk_level: str | None = Field(default=None, max_length=20)
+    reversibility: bool | None = None
+    affected_systems: list[str] | None = None
+    requires_review: bool | None = None
+    agent_name: str = Field("unspecified", max_length=100)
+
+
+class DecisionDraftDismiss(BaseModel):
+    agent_name: str = Field("unspecified", max_length=100)
+
+
 @app.post("/api/memory/{project}/sessions/record")
 async def record_session(project: str, req: SessionRecordRequest):
     """Record a session: a Time Travel snapshot (before/after diff),
@@ -6171,13 +6185,142 @@ async def record_session(project: str, req: SessionRecordRequest):
             logger.error("session-shape recording failed for %s: %s", project, exc)
             shape_result = None
 
+    # Passive decision capture: session summaries often contain decision-shaped
+    # phrases ("we decided to...", "using X because..."). Detect those as
+    # *drafts* rather than authoritative decisions so the explicit safety-tag
+    # gate and contradiction checks still apply at promotion time.
+    from core.decision_drafts import add_decision_drafts, extract_decision_drafts
+
+    drafts = extract_decision_drafts(
+        req.summary,
+        source=f"session:{req.session_type}",
+        agent_name=req.agent_name,
+    )
+    drafts_added = 0
+    if drafts:
+        fresh_memory = mm.get_project_memory(project)
+        drafts_added = add_decision_drafts(fresh_memory, drafts)
+        if drafts_added:
+            fresh_memory["last_updated"] = datetime.now(timezone.utc).isoformat()
+            mm.save_project_memory(project, fresh_memory)
+
     _emit_telemetry("OK", f"Session recorded for {project}")
     return {
         **result,
         "detected_categories": analysis["detected_categories"],
         "key_insights": analysis["key_insights"],
+        "decision_drafts_added": drafts_added,
         **({"session_shape": shape_result} if shape_result else {}),
     }
+
+
+@app.get("/api/memory/{project}/decision-drafts")
+async def list_decision_drafts_endpoint(project: str, status: str = "pending"):
+    """List passively detected decision drafts awaiting review."""
+    from core.decision_drafts import list_decision_drafts
+
+    project = _sanitise_project(project)
+    mm = get_memory_manager()
+    memory = mm.get_project_memory(project)
+    drafts = list_decision_drafts(memory, status=status)
+    return {
+        "project": project,
+        "status": status,
+        "drafts": drafts,
+        "total": len(drafts),
+        "pending": len(list_decision_drafts(memory, status="pending")),
+    }
+
+
+@app.post("/api/memory/{project}/decision-drafts/{draft_id}/dismiss")
+async def dismiss_decision_draft_endpoint(
+    project: str, draft_id: str, body: DecisionDraftDismiss | None = None
+):
+    """Dismiss a draft without creating a decision."""
+    from core.decision_drafts import dismiss_decision_draft, get_decision_draft
+
+    project = _sanitise_project(project)
+    mm = get_memory_manager()
+    memory = mm.get_project_memory(project)
+    existing = get_decision_draft(memory, draft_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"Draft '{draft_id}' not found")
+    if existing.get("review_status") == "promoted":
+        raise HTTPException(status_code=409, detail="Draft was already promoted")
+
+    draft = dismiss_decision_draft(memory, draft_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail=f"Draft '{draft_id}' not found")
+
+    agent_name = body.agent_name if body else "unspecified"
+    _append_audit_event(
+        memory,
+        "decision_draft_dismissed",
+        draft_id=draft_id,
+        content=draft.get("content", "")[:200],
+        agent_name=agent_name,
+    )
+    memory["last_updated"] = datetime.now(timezone.utc).isoformat()
+    mm.save_project_memory(project, memory)
+    return {"dismissed": True, "draft": draft}
+
+
+@app.post("/api/memory/{project}/decision-drafts/{draft_id}/promote")
+async def promote_decision_draft_endpoint(
+    project: str, draft_id: str, body: DecisionDraftPromote | None = None
+):
+    """Promote a draft through the normal gated decision-write path.
+
+    The draft is not authoritative memory. Promotion deliberately calls
+    ``add_decision`` so an explicit safety category, contradiction gate, and
+    audit trail all still apply.
+    """
+    from core.decision_drafts import get_decision_draft, mark_decision_draft_promoted
+
+    project = _sanitise_project(project)
+    mm = get_memory_manager()
+    memory = mm.get_project_memory(project)
+    draft = get_decision_draft(memory, draft_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail=f"Draft '{draft_id}' not found")
+    if draft.get("review_status") != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Draft is already {draft.get('review_status')}",
+        )
+
+    body = body or DecisionDraftPromote()
+    safety_kwargs = {
+        key: value
+        for key, value in {
+            "safety_category": body.safety_category,
+            "risk_level": body.risk_level,
+            "reversibility": body.reversibility,
+            "affected_systems": body.affected_systems,
+            "requires_review": body.requires_review,
+        }.items()
+        if value is not None
+    }
+    safety_metadata = SafetyMetadata(**safety_kwargs) if safety_kwargs else None
+    data = DecisionCreate(
+        decision=draft.get("content", "")[:500],
+        context=(body.context if body.context is not None else draft.get("context", ""))[:1000],
+        safety_metadata=safety_metadata,
+        agent_name=body.agent_name,
+    )
+
+    result = await add_decision(project, data)
+
+    fresh_memory = mm.get_project_memory(project)
+    promoted = mark_decision_draft_promoted(
+        fresh_memory,
+        draft_id,
+        result["decision"]["id"],
+    )
+    if promoted is not None:
+        fresh_memory["last_updated"] = datetime.now(timezone.utc).isoformat()
+        mm.save_project_memory(project, fresh_memory)
+    return {"promoted": True, "decision": result["decision"], "draft": promoted}
 
 
 @app.post("/api/memory/{project}/sessions/{session_id}/rollback")
