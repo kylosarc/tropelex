@@ -827,6 +827,19 @@ tropelex up
 unless you intentionally want the dashboard reachable from the public
 internet.
 
+### tmux
+
+To keep the server alive independently of the terminal that launched it:
+
+```bash
+tmux new-session -d -s tropelex -c "$PWD" \
+  '.venv/bin/python -m core.tropebook.web.server 2>&1 | tee -a /tmp/tropelex-server.log'
+tmux attach -t tropelex
+```
+
+If you additionally use Tailscale, export `TROPELEX_ALLOWED_HOSTS` before
+starting the server, or set it in `.env`.
+
 ## CLI Reference
 
 The top-level `tropelex` command orchestrates the local install:
