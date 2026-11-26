@@ -40,6 +40,9 @@ instance with the `TROPELEX_URL` environment variable.
 | `list_projects` | `GET /api/memory` |
 | `get_project_memory` | `GET /api/memory/{project}` |
 | `capture_decision` | `POST /api/memory/{project}/decisions` |
+| `list_decision_drafts` | `GET /api/memory/{project}/decision-drafts` |
+| `promote_decision_draft` | `POST /api/memory/{project}/decision-drafts/{draft_id}/promote` |
+| `dismiss_decision_draft` | `POST /api/memory/{project}/decision-drafts/{draft_id}/dismiss` |
 | `end_session` | `POST /api/memory/{project}/sessions/record` |
 | `get_context_bundle` | `POST /api/memory/{project}/prefetch` |
 | `check_contradictions` | `GET /api/memory/{project}/contradictions` |

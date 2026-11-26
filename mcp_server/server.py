@@ -140,7 +140,7 @@ async def _request(
             raise RuntimeError(
                 f"Could not reach the Tropelex server at {TROPELEX_URL}. "
                 f"Is it running? (python3 -m core.tropebook.web.server). Detail: {exc}"
-            )
+            ) from exc
         if resp.status_code >= 400:
             error = True
             try:
@@ -251,6 +251,85 @@ async def capture_decision(
             "safety_metadata": safety_metadata,
             "goal_id": goal_id,
         },
+    )
+
+
+@mcp.tool()
+async def list_decision_drafts(project: str, status: str = "pending") -> dict[str, Any]:
+    """List passively captured decision drafts awaiting review.
+
+    Args:
+        project: Project name.
+        status: "pending", "promoted", "dismissed", or "all".
+    """
+    return await _request(
+        "list_decision_drafts",
+        "GET",
+        f"/api/memory/{quote(project, safe='')}/decision-drafts?status={quote(status, safe='')}",
+    )
+
+
+@mcp.tool()
+async def promote_decision_draft(
+    project: str,
+    draft_id: str,
+    safety_category: str,
+    context: str | None = None,
+    risk_level: str | None = None,
+    reversibility: bool | None = None,
+    affected_systems: list[str] | None = None,
+    requires_review: bool | None = None,
+    agent: str = "unspecified",
+) -> dict[str, Any]:
+    """Promote a draft through the normal safety-gated decision path.
+
+    Args:
+        project: Project name.
+        draft_id: Draft id from list_decision_drafts.
+        safety_category: Explicit category: general, adversarial, robustness,
+            monitoring, governance, or alignment.
+        context: Optional replacement context.
+        risk_level: Optional low/medium/high/critical.
+        reversibility: Optional reversibility flag.
+        affected_systems: Optional affected systems list.
+        requires_review: Optional human-review flag.
+        agent: Your own name, for attribution.
+    """
+    body: dict[str, Any] = {
+        "safety_category": safety_category,
+        "agent_name": agent,
+    }
+    if context is not None:
+        body["context"] = context
+    if risk_level is not None:
+        body["risk_level"] = risk_level
+    if reversibility is not None:
+        body["reversibility"] = reversibility
+    if affected_systems is not None:
+        body["affected_systems"] = affected_systems
+    if requires_review is not None:
+        body["requires_review"] = requires_review
+
+    return await _request(
+        "promote_decision_draft",
+        "POST",
+        f"/api/memory/{quote(project, safe='')}/decision-drafts/{quote(draft_id, safe='')}/promote",
+        json=body,
+    )
+
+
+@mcp.tool()
+async def dismiss_decision_draft(
+    project: str,
+    draft_id: str,
+    agent: str = "unspecified",
+) -> dict[str, Any]:
+    """Dismiss a pending decision draft without creating a decision."""
+    return await _request(
+        "dismiss_decision_draft",
+        "POST",
+        f"/api/memory/{quote(project, safe='')}/decision-drafts/{quote(draft_id, safe='')}/dismiss",
+        json={"agent_name": agent},
     )
 
 

@@ -977,7 +977,7 @@ Requires the main Tropelex server running (`python3 -m core.tropebook.web.server
 
 ### Tools
 
-`list_projects`, `get_project_memory`, `capture_decision`, `end_session`, `get_context_bundle` (predictive prefetch), `check_contradictions`, `check_diff_for_conflicts` (pre-write guard), `friction_scan`, `get_handoff_packet`, `explain_why`. Full detail in [`mcp_server/README.md`](mcp_server/README.md).
+`list_projects`, `get_project_memory`, `capture_decision`, `list_decision_drafts`, `promote_decision_draft`, `dismiss_decision_draft`, `end_session`, `get_context_bundle` (predictive prefetch), `check_contradictions`, `check_diff_for_conflicts` (pre-write guard), `friction_scan`, `get_handoff_packet`, `explain_why`. Full detail in [`mcp_server/README.md`](mcp_server/README.md).
 
 ## Terminal UI
 

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import httpx
 import pytest
-
 import server
 
 
@@ -67,6 +66,45 @@ class TestEndSessionAgentAttribution:
 
         _, _, _, body = recorder.calls[0]
         assert body["agent_name"] == "unspecified"
+
+
+class TestDecisionDraftTools:
+    @pytest.mark.asyncio
+    async def test_list_uses_status_query(self, recorder):
+        await server.list_decision_drafts("proj", status="all")
+
+        tool_name, method, path, body = recorder.calls[0]
+        assert method == "GET"
+        assert path == "/api/memory/proj/decision-drafts?status=all"
+        assert body is None
+
+    @pytest.mark.asyncio
+    async def test_promote_sends_only_explicit_fields(self, recorder):
+        await server.promote_decision_draft(
+            "proj",
+            "draft-1",
+            "general",
+            context="why",
+            agent="Claude",
+        )
+
+        tool_name, method, path, body = recorder.calls[0]
+        assert method == "POST"
+        assert path == "/api/memory/proj/decision-drafts/draft-1/promote"
+        assert body == {
+            "safety_category": "general",
+            "agent_name": "Claude",
+            "context": "why",
+        }
+
+    @pytest.mark.asyncio
+    async def test_dismiss_sends_agent(self, recorder):
+        await server.dismiss_decision_draft("proj", "draft-1", agent="Gemini")
+
+        tool_name, method, path, body = recorder.calls[0]
+        assert method == "POST"
+        assert path == "/api/memory/proj/decision-drafts/draft-1/dismiss"
+        assert body == {"agent_name": "Gemini"}
 
 
 class TestFrictionScanAgentAttribution:
