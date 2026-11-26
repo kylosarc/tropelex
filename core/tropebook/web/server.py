@@ -163,7 +163,19 @@ async def instance_auth_middleware(request: Request, call_next):
 
 
 # --- Host validation (defends against DNS rebinding) ---
-ALLOWED_HOSTS = {"localhost:8766", "127.0.0.1:8766", "[::1]:8766"}
+DEFAULT_ALLOWED_HOSTS = {"localhost:8766", "127.0.0.1:8766", "[::1]:8766"}
+
+
+def _allowed_hosts() -> set[str]:
+    """Return the default local hosts plus operator-configured aliases.
+
+    Read at request time so a reverse proxy/tunnel host can be added through
+    TROPELEX_ALLOWED_HOSTS without weakening the default DNS-rebinding guard.
+    """
+    hosts = set(DEFAULT_ALLOWED_HOSTS)
+    extra = os.environ.get("TROPELEX_ALLOWED_HOSTS", "")
+    hosts.update(host.strip() for host in extra.split(",") if host.strip())
+    return hosts
 
 
 @app.middleware("http")
@@ -176,7 +188,7 @@ async def host_validation_middleware(request: Request, call_next):
     (non-browser clients, and browsers tricked via DNS rebinding).
     """
     host = request.headers.get("host", "")
-    if host not in ALLOWED_HOSTS:
+    if host not in _allowed_hosts():
         return JSONResponse(
             status_code=400,
             content={"detail": f"Invalid Host header: {host!r}"},

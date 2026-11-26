@@ -807,6 +807,26 @@ The slash commands remain available for explicit control:
 
 > The old V1 plugin file `plugins/tropelex.js` is deprecated. Do not install it.
 
+### Tailscale access
+
+To reach the dashboard from another device on your tailnet without exposing it
+to the public internet:
+
+```bash
+tailscale serve --bg --yes --https=8443 http://127.0.0.1:8766
+```
+
+Then allow the Tailscale host through the server's Host validation:
+
+```bash
+export TROPELEX_ALLOWED_HOSTS="your-machine.your-tailnet.ts.net:8443"
+tropelex up
+```
+
+`tailscale serve` is tailnet-only. Do not use `tailscale funnel` for Tropelex
+unless you intentionally want the dashboard reachable from the public
+internet.
+
 ## CLI Reference
 
 The top-level `tropelex` command orchestrates the local install:

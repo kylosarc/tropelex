@@ -54,6 +54,20 @@ class TestHostValidation:
         )
         assert resp.status_code == 400
 
+    def test_configured_host_alias_passes(self, monkeypatch):
+        monkeypatch.setenv(
+            "TROPELEX_ALLOWED_HOSTS",
+            "tropelex.tail.example.ts.net:8443",
+        )
+        client = TestClient(app, base_url="http://127.0.0.1:8766")
+
+        resp = client.get(
+            "/api/interfaces/status",
+            headers={"Host": "tropelex.tail.example.ts.net:8443"},
+        )
+
+        assert resp.status_code == 200
+
 
 class TestInstanceAuthOnMutatingEndpoints:
     def test_no_token_no_same_origin_signal_rejected(self, project):
