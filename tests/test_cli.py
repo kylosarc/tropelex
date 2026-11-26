@@ -141,6 +141,51 @@ class TestHooks:
         assert "usage" in capsys.readouterr().err
 
 
+class TestService:
+    def test_install_writes_unit_and_enables(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/bin/systemctl")
+        calls = []
+        monkeypatch.setattr(
+            cli.subprocess,
+            "run",
+            lambda *a, **k: calls.append(a[0])
+            or SimpleNamespace(returncode=0, stdout="", stderr=""),
+        )
+
+        assert cli.cmd_service(["install"]) == 0
+
+        unit = tmp_path / ".config" / "systemd" / "user" / "tropelex.service"
+        content = unit.read_text()
+        assert "ExecStart=" in content
+        assert "core.tropebook.web.server" in content
+        assert ["systemctl", "--user", "daemon-reload"] in calls
+        assert ["systemctl", "--user", "enable", "--now", "tropelex.service"] in calls
+
+    def test_install_without_systemctl_writes_unit_only(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+
+        assert cli.cmd_service(["install"]) == 0
+        assert (
+            tmp_path / ".config" / "systemd" / "user" / "tropelex.service"
+        ).is_file()
+
+    def test_uninstall_removes_unit(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+        unit = tmp_path / ".config" / "systemd" / "user" / "tropelex.service"
+        unit.parent.mkdir(parents=True)
+        unit.write_text("unit")
+
+        assert cli.cmd_service(["uninstall"]) == 0
+        assert not unit.exists()
+
+    def test_rejects_unknown_subcommand(self, capsys):
+        assert cli.cmd_service(["restart"]) == 2
+        assert "usage" in capsys.readouterr().err
+
+
 class TestOpencodeInstall:
     def test_installs_plugin_and_removes_v1(self, tmp_path, monkeypatch):
         monkeypatch.setenv("HOME", str(tmp_path))

@@ -884,6 +884,17 @@ tmux attach -t tropelex
 If you additionally use Tailscale, export `TROPELEX_ALLOWED_HOSTS` before
 starting the server, or set it in `.env`.
 
+For a service that survives logout/reboot:
+
+```bash
+tropelex service install
+tropelex service status
+tropelex service uninstall
+```
+
+The unit is written to
+`~/.config/systemd/user/tropelex.service` and runs from the project venv.
+
 ## CLI Reference
 
 The top-level `tropelex` command orchestrates the local install:
@@ -895,6 +906,9 @@ The top-level `tropelex` command orchestrates the local install:
 | `tropelex status` | Show server health and version |
 | `tropelex doctor` | Check dependencies, server, hooks, plugin, and MCP launcher |
 | `tropelex hooks install` | Install the tracked `.githooks/` into the current repo |
+| `tropelex service install` | Install/start a `systemd --user` service |
+| `tropelex service status` | Show service status |
+| `tropelex service uninstall` | Stop and remove the service |
 | `tropelex opencode install` | Install the V2 plugin globally for all projects |
 | `tropelex drafts list` | List passively captured decision drafts |
 | `tropelex drafts promote <id> --category general` | Promote a draft through the safety-gated decision path |

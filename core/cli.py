@@ -363,6 +363,78 @@ def cmd_doctor(args: list[str]) -> int:
     return 0 if all(checks) else 1
 
 
+def _service_unit() -> str:
+    python = _python()
+    return f"""[Unit]
+Description=Tropelex local memory server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory={ROOT}
+EnvironmentFile=-{ROOT / ".env"}
+Environment=PYTHONUNBUFFERED=1
+ExecStart={python} -m core.tropebook.web.server
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def _systemctl(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["systemctl", "--user", *args],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+def cmd_service(args: list[str]) -> int:
+    action = args[0] if args else ""
+    unit_path = Path.home() / ".config" / "systemd" / "user" / "tropelex.service"
+
+    if action == "install":
+        unit_path.parent.mkdir(parents=True, exist_ok=True)
+        unit_path.write_text(_service_unit())
+        print(f"Wrote {unit_path}")
+        if not shutil.which("systemctl"):
+            print("systemctl not found; enable the unit manually.")
+            return 0
+        reload_result = _systemctl("daemon-reload")
+        if reload_result.returncode != 0:
+            print(reload_result.stderr.strip(), file=sys.stderr)
+            return reload_result.returncode
+        enable_result = _systemctl("enable", "--now", "tropelex.service")
+        if enable_result.returncode != 0:
+            print(enable_result.stderr.strip(), file=sys.stderr)
+            return enable_result.returncode
+        print("Tropelex user service enabled.")
+        return 0
+
+    if action == "status":
+        result = _systemctl("status", "tropelex.service", "--no-pager")
+        print(result.stdout, end="")
+        if result.stderr:
+            print(result.stderr, end="", file=sys.stderr)
+        return result.returncode
+
+    if action == "uninstall":
+        if shutil.which("systemctl"):
+            _systemctl("disable", "--now", "tropelex.service")
+        if unit_path.is_file():
+            unit_path.unlink()
+        if shutil.which("systemctl"):
+            _systemctl("daemon-reload")
+        print("Tropelex user service removed.")
+        return 0
+
+    print("usage: tropelex service <install|status|uninstall>", file=sys.stderr)
+    return 2
+
+
 def cmd_opencode(args: list[str]) -> int:
     if not args or args[0] != "install":
         print("usage: tropelex opencode install", file=sys.stderr)
@@ -472,6 +544,9 @@ Commands:
   status             Show server health and version
   doctor             Check dependencies, server, hooks, plugin, and MCP launcher
   hooks install      Install the tracked .githooks into this repository
+  service install    Install/start a systemd --user service
+  service status     Show systemd service status
+  service uninstall  Stop and remove the systemd service
   opencode install   Install the V2 plugin globally for all projects
   drafts list        List passively captured decision drafts
   drafts promote     Promote a draft through the normal safety-gated path
@@ -486,6 +561,8 @@ Examples:
   tropelex status
   tropelex doctor
   tropelex hooks install
+  tropelex service install
+  tropelex service status
   tropelex opencode install
   tropelex drafts list
   tropelex drafts promote ab12cd34ef56 --category general
@@ -514,6 +591,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_doctor(rest)
     if command == "hooks":
         return cmd_hooks(rest)
+    if command == "service":
+        return cmd_service(rest)
     if command == "opencode":
         return cmd_opencode(rest)
     if command == "drafts":
