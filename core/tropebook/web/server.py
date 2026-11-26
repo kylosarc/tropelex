@@ -3267,7 +3267,22 @@ async def get_needs_attention(project: str) -> dict[str, Any]:
     completeness_violations = await list_completeness_violations(project)
     agent_surface_findings = await list_high_severity_agent_surface_findings(project)
 
+    from core.decision_drafts import list_decision_drafts
+
+    decision_drafts = list_decision_drafts(
+        get_memory_manager().get_project_memory(project),
+        status="pending",
+    )
+
     items = [
+        {
+            "kind": "decision_draft",
+            "id": d.get("id"),
+            "label": d.get("content"),
+            "detail": "passively captured draft — promote or dismiss",
+        }
+        for d in decision_drafts
+    ] + [
         {
             "kind": "pending_review",
             "id": r["id"],

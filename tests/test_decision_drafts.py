@@ -98,6 +98,25 @@ class TestDecisionDraftEndpoints:
         drafts = client.get(f"/api/memory/{project}/decision-drafts").json()
         assert drafts["total"] >= 1
 
+    def test_pending_draft_appears_in_needs_attention(self, client, project):
+        client.post("/api/memory", json={"project_name": project})
+        mm = MemoryManager()
+        memory = mm.get_project_memory(project)
+        memory["decision_drafts"] = [
+            {
+                "id": "draft-attention",
+                "content": "Use SQLite for the local queue.",
+                "review_status": "pending",
+            }
+        ]
+        mm.save_project_memory(project, memory)
+
+        response = client.get(f"/api/memory/{project}/needs-attention")
+
+        assert response.status_code == 200
+        kinds = [item["kind"] for item in response.json()["items"]]
+        assert "decision_draft" in kinds
+
     def test_promote_without_category_is_rejected_then_succeeds(self, client, project):
         client.post("/api/memory", json={"project_name": project})
         client.post(

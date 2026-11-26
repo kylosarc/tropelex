@@ -805,7 +805,9 @@ POST /api/memory/{project}/decision-drafts/{draft_id}/dismiss
 ```
 
 Promotion goes through the normal `add_decision` path, so it still requires an
-explicit safety category and all contradiction/audit gates apply.
+explicit safety category and all contradiction/audit gates apply. Pending
+drafts also appear in the dashboard's existing **Needs Attention** panel, so
+they are visible without opening a separate queue.
 
 The slash commands remain available for explicit control:
 
