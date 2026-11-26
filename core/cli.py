@@ -10,12 +10,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -361,6 +363,52 @@ def cmd_doctor(args: list[str]) -> int:
     return 0 if all(checks) else 1
 
 
+def cmd_opencode(args: list[str]) -> int:
+    if not args or args[0] != "install":
+        print("usage: tropelex opencode install", file=sys.stderr)
+        return 2
+
+    source = ROOT / ".opencode" / "plugins" / "tropelex"
+    if not source.is_dir():
+        print(f"OpenCode plugin source not found: {source}", file=sys.stderr)
+        return 1
+
+    config_dir = Path.home() / ".config" / "opencode"
+    plugins_dir = config_dir / "plugins"
+    plugins_dir.mkdir(parents=True, exist_ok=True)
+    destination = plugins_dir / "tropelex"
+    shutil.copytree(source, destination, dirs_exist_ok=True)
+
+    old_v1 = plugins_dir / "tropelex.js"
+    if old_v1.is_file():
+        backup_dir = (
+            config_dir
+            / "backups"
+            / f"{datetime.now().strftime('%Y-%m-%d')}-tropelex-v2"
+        )
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(old_v1, backup_dir / "tropelex.v1.js")
+        old_v1.unlink()
+        print(f"Backed up and removed V1 plugin: {backup_dir / 'tropelex.v1.js'}")
+
+    config_path = config_dir / "opencode.json"
+    if config_path.is_file():
+        try:
+            config = json.loads(config_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            config = None
+        if isinstance(config, dict):
+            legacy = config.get("plugin")
+            if isinstance(legacy, list) and "tropelex" in legacy:
+                config["plugin"] = [item for item in legacy if item != "tropelex"]
+                config_path.write_text(json.dumps(config, indent=2) + "\n")
+                print("Removed 'tropelex' from the legacy plugin array.")
+
+    print(f"Installed OpenCode V2 plugin: {destination}")
+    print("Restart OpenCode so it reloads the plugin.")
+    return 0
+
+
 def cmd_init(args: list[str]) -> int:
     """One-command local setup: hooks, server, then a doctor check."""
     print("Initializing Tropelex...")
@@ -424,6 +472,7 @@ Commands:
   status             Show server health and version
   doctor             Check dependencies, server, hooks, plugin, and MCP launcher
   hooks install      Install the tracked .githooks into this repository
+  opencode install   Install the V2 plugin globally for all projects
   drafts list        List passively captured decision drafts
   drafts promote     Promote a draft through the normal safety-gated path
   drafts dismiss     Dismiss a draft
@@ -437,6 +486,7 @@ Examples:
   tropelex status
   tropelex doctor
   tropelex hooks install
+  tropelex opencode install
   tropelex drafts list
   tropelex drafts promote ab12cd34ef56 --category general
   tropelex drafts dismiss ab12cd34ef56
@@ -464,6 +514,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_doctor(rest)
     if command == "hooks":
         return cmd_hooks(rest)
+    if command == "opencode":
+        return cmd_opencode(rest)
     if command == "drafts":
         return cmd_drafts(rest)
     if command == "events":

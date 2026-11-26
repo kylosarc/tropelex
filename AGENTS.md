@@ -36,6 +36,7 @@ Tropelex is a persistent memory system that stores:
 tropelex init            # hooks + server + doctor in one command
 tropelex up              # start the local server if needed
 tropelex hooks install   # install tracked .githooks for this repo
+tropelex opencode install # install the V2 plugin globally
 tropelex doctor          # verify deps, server, hooks, plugin, MCP launcher
 tropelex drafts list     # review passively captured decision drafts
 tropelex events          # inspect the automation event log

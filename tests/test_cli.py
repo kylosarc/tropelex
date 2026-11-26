@@ -1,5 +1,6 @@
 """Tests for the top-level tropelex orchestration CLI."""
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -137,6 +138,29 @@ class TestHooks:
 
     def test_rejects_unknown_subcommand(self, capsys):
         assert cli.cmd_hooks(["remove"]) == 2
+        assert "usage" in capsys.readouterr().err
+
+
+class TestOpencodeInstall:
+    def test_installs_plugin_and_removes_v1(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        config_dir = tmp_path / ".config" / "opencode"
+        plugins_dir = config_dir / "plugins"
+        plugins_dir.mkdir(parents=True)
+        (plugins_dir / "tropelex.js").write_text("// v1")
+        (config_dir / "opencode.json").write_text(
+            json.dumps({"plugin": ["tropelex", "other"]})
+        )
+
+        assert cli.cmd_opencode(["install"]) == 0
+
+        assert (plugins_dir / "tropelex" / "index.ts").is_file()
+        assert not (plugins_dir / "tropelex.js").exists()
+        config = json.loads((config_dir / "opencode.json").read_text())
+        assert config["plugin"] == ["other"]
+
+    def test_rejects_unknown_subcommand(self, capsys):
+        assert cli.cmd_opencode(["remove"]) == 2
         assert "usage" in capsys.readouterr().err
 
 

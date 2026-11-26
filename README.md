@@ -811,13 +811,15 @@ session summary plus friction scan on `session.idle`.
 Install it globally for use in every project:
 
 ```bash
-mkdir -p ~/.config/opencode/plugins
-cp -a .opencode/plugins/tropelex ~/.config/opencode/plugins/tropelex
+tropelex opencode install
 ```
 
-No `opencode.json` entry is required: OpenCode auto-discovers plugin
-directories under `~/.config/opencode/plugins/`. Restart OpenCode after
-copying so it reloads the plugin.
+This copies the V2 plugin to `~/.config/opencode/plugins/tropelex`, backs up
+and removes the old V1 `tropelex.js` if present, and cleans the legacy
+`"tropelex"` entry from `opencode.json`. Restart OpenCode afterward.
+
+No `opencode.json` plugin entry is required: OpenCode auto-discovers plugin
+directories under `~/.config/opencode/plugins/`.
 
 Project name auto-detects from the workspace directory; override with
 `TROPELEX_PROJECT`. `TROPELEX_URL` defaults to `http://localhost:8766`.
@@ -893,6 +895,7 @@ The top-level `tropelex` command orchestrates the local install:
 | `tropelex status` | Show server health and version |
 | `tropelex doctor` | Check dependencies, server, hooks, plugin, and MCP launcher |
 | `tropelex hooks install` | Install the tracked `.githooks/` into the current repo |
+| `tropelex opencode install` | Install the V2 plugin globally for all projects |
 | `tropelex drafts list` | List passively captured decision drafts |
 | `tropelex drafts promote <id> --category general` | Promote a draft through the safety-gated decision path |
 | `tropelex drafts dismiss <id>` | Dismiss a draft |
