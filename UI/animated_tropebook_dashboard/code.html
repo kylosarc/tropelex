@@ -12004,6 +12004,25 @@ async function loadNeedsAttention() {
                 <button class="attn-tag-save-btn shrink-0 px-3 py-1.5 rounded-lg border border-accent-lavender/30 text-accent-lavender font-mono text-xs hover:bg-accent-lavender/10 transition-all cursor-pointer" data-id="${escapeAttr(item.id)}">Save</button>
             </div>`;
         }
+        if (item.kind === 'decision_draft') {
+            return `<div class="flex items-center justify-between gap-2 p-3 rounded-lg bg-surface-raised border border-glass-border" id="attn-draft-${escapeAttr(item.id)}">
+                <div class="min-w-0 flex-1">
+                    <p class="text-sm font-medium truncate">${label}</p>
+                    <p class="text-xs text-outline truncate">${detail}</p>
+                </div>
+                <select class="attn-draft-category bg-surface border border-glass-border rounded px-2 py-1 font-mono text-xs text-outline cursor-pointer shrink-0">
+                    <option value="">category…</option>
+                    <option value="general">general</option>
+                    <option value="adversarial">adversarial</option>
+                    <option value="robustness">robustness</option>
+                    <option value="monitoring">monitoring</option>
+                    <option value="governance">governance</option>
+                    <option value="alignment">alignment</option>
+                </select>
+                <button class="attn-draft-promote-btn shrink-0 px-3 py-1.5 rounded-lg border border-accent-lime/30 text-accent-lime font-mono text-xs hover:bg-accent-lime/10 transition-all cursor-pointer" data-id="${escapeAttr(item.id)}">Promote</button>
+                <button class="attn-draft-dismiss-btn shrink-0 px-3 py-1.5 rounded-lg border border-outline/30 text-outline font-mono text-xs hover:bg-outline/10 transition-all cursor-pointer" data-id="${escapeAttr(item.id)}">Dismiss</button>
+            </div>`;
+        }
         if (item.kind === 'unacknowledged_handoff') {
             return `<div class="flex items-center justify-between gap-3 p-3 rounded-lg bg-surface-raised border border-glass-border">
                 <div class="min-w-0">
@@ -12036,6 +12055,48 @@ document.getElementById('needs-attention-list').addEventListener('click', async 
         switchSafetyTab('reviews');
         return;
     }
+    const promoteDraftBtn = e.target.closest('.attn-draft-promote-btn');
+    if (promoteDraftBtn) {
+        const id = promoteDraftBtn.dataset.id;
+        const row = document.getElementById(`attn-draft-${id}`);
+        const category = row?.querySelector('.attn-draft-category')?.value;
+        if (!category) {
+            showToast('Pick a safety category first');
+            return;
+        }
+        promoteDraftBtn.disabled = true;
+        const resp = await api(
+            `/memory/${encodeURIComponent(state.currentProject)}/decision-drafts/${encodeURIComponent(id)}/promote`,
+            'POST',
+            { safety_category: category, agent_name: state.currentAgent || 'unspecified' }
+        );
+        if (resp) {
+            showToast('Draft promoted to decision');
+            loadNeedsAttention();
+        } else {
+            promoteDraftBtn.disabled = false;
+        }
+        return;
+    }
+
+    const dismissDraftBtn = e.target.closest('.attn-draft-dismiss-btn');
+    if (dismissDraftBtn) {
+        const id = dismissDraftBtn.dataset.id;
+        dismissDraftBtn.disabled = true;
+        const resp = await api(
+            `/memory/${encodeURIComponent(state.currentProject)}/decision-drafts/${encodeURIComponent(id)}/dismiss`,
+            'POST',
+            { agent_name: state.currentAgent || 'unspecified' }
+        );
+        if (resp) {
+            showToast('Draft dismissed');
+            loadNeedsAttention();
+        } else {
+            dismissDraftBtn.disabled = false;
+        }
+        return;
+    }
+
     const ackBtn = e.target.closest('.attn-ack-btn');
     if (ackBtn) {
         ackBtn.disabled = true;
