@@ -291,6 +291,12 @@ What the loop above actually looks like once an agent is wired up: each session 
 
 ## Web Interface
 
+The dashboard is responsive down to a 390px phone viewport. On small screens
+the sidebar becomes a slide-out menu, the bottom navigation carries the primary
+sections, section headers wrap instead of forcing horizontal scroll, and
+project/action controls stack vertically. The main sections are regression-
+checked for horizontal overflow at phone width.
+
 The dashboard sidebar groups 32 sections into 9 categories, the same grouping used in `wishlist.md` for the feature backlog. Within a category, sections are ordered as they appear in the sidebar. Safety & Alignment is a single sidebar entry that opens onto seven in-page tabs (listed below) rather than seven separate sidebar entries, since those seven are all facets of one thing.
 
 ### Engine Core

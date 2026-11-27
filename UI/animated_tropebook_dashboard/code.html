@@ -117,6 +117,27 @@
         overflow: hidden;
         text-overflow: ellipsis;
     }
+
+    @media (max-width: 640px) {
+        h1, h2, h3, h4, .font-display {
+            white-space: normal;
+        }
+        .no-wrap-title {
+            white-space: normal !important;
+            overflow-wrap: anywhere;
+        }
+    }
+
+    @media (max-width: 767px) {
+        main .flex.items-center.justify-between,
+        main .flex.items-center.gap-3 {
+            flex-wrap: wrap;
+        }
+        main select {
+            min-width: 0;
+            max-width: 100%;
+        }
+    }
 </style>
 <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"
     onerror="window.__tropelexReady.tailwind = true; __tropelexMaybeReveal();"></script>
@@ -498,6 +519,9 @@ tailwind.config = {
     }
     @media (min-width: 768px) {
         .status-footer { left: 272px; }
+    }
+    @media (max-width: 767px) {
+        .status-footer { display: none; }
     }
     .status-footer .status-dot {
         width: 7px;
@@ -899,20 +923,20 @@ void main() {
 
 <!-- Slim Top Bar -->
 <header class="fixed top-0 left-0 right-0 z-40 glass-panel md:left-[272px]">
-    <div class="px-4 md:px-6 h-12 flex items-center justify-between">
-        <div class="flex items-center gap-3">
+    <div class="px-4 md:px-6 h-12 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
             <button class="md:hidden text-accent-lavender" id="mobile-menu-btn" onclick="toggleSidebar()">
                 <span class="material-symbols-outlined">menu</span>
             </button>
             <a href="#" onclick="switchSectionWithGraph('dashboard'); return false;" class="logo-wrap cursor-pointer hidden md:block" title="Go to Dashboard"><img src="/images/tl.png" alt="Tropelex" class="h-10 w-auto" /></a>
             <span class="text-outline mx-1 hidden md:block">·</span>
-            <span class="font-mono text-xs text-outline uppercase tracking-wider" id="current-section-label">Tropebook</span>
+            <span class="font-mono text-xs text-outline uppercase tracking-wider hidden sm:inline" id="current-section-label">Tropebook</span>
         </div>
-        <div class="flex items-center gap-3">
-            <select id="global-project-select" aria-label="Select project" class="bg-surface-raised border border-accent-lavender/30 rounded-lg px-3 py-1 font-mono text-xs text-on-surface focus:border-accent-lavender focus:outline-none cursor-pointer hover:border-accent-lavender/50 transition-colors">
+        <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+            <select id="global-project-select" aria-label="Select project" class="bg-surface-raised border border-accent-lavender/30 rounded-lg px-3 py-1 font-mono text-xs text-on-surface max-w-[150px] sm:max-w-none focus:border-accent-lavender focus:outline-none cursor-pointer hover:border-accent-lavender/50 transition-colors">
                 <option value="">Select project...</option>
             </select>
-            <div class="relative">
+            <div class="relative hidden sm:block">
                 <select id="global-agent-input"
                     title="Which AI agent is doing this work — attributes skills, friction, and sessions to it"
                     aria-label="Which AI agent is doing this work — attributes skills, friction, and sessions to it"
@@ -923,7 +947,7 @@ void main() {
                 <input type="text" id="global-agent-input-new" placeholder="New agent name" style="display:none"
                     class="bg-surface-raised border border-accent-lavender/30 rounded-lg px-3 py-1 font-mono text-xs text-on-surface w-36 focus:border-accent-lavender focus:outline-none placeholder-outline"/>
             </div>
-            <button id="btn-new-project-header" class="px-2 py-1 rounded-lg bg-accent-lavender/20 text-accent-lavender font-mono text-xs hover:bg-accent-lavender/30 transition-all flex items-center gap-1" title="New Project">
+            <button id="btn-new-project-header" class="hidden sm:flex px-2 py-1 rounded-lg bg-accent-lavender/20 text-accent-lavender font-mono text-xs hover:bg-accent-lavender/30 transition-all items-center gap-1" title="New Project">
                 <span class="material-symbols-outlined text-sm">add</span>
                 <span class="hidden sm:inline">New</span>
             </button>
@@ -934,32 +958,6 @@ void main() {
         </div>
     </div>
 </header>
-
-<!-- Mobile Bottom Nav (kept for quick access on small screens) -->
-<nav class="fixed bottom-0 left-0 w-full z-50 glass-panel md:hidden border-t border-glass-border">
-    <div class="flex justify-around items-center h-14">
-        <button class="flex flex-col items-center gap-0.5 text-accent-lavender nav-bottom-item" data-section="tropebook">
-            <span class="material-symbols-outlined text-xl">library_books</span>
-            <span class="font-mono text-[10px] uppercase">Books</span>
-        </button>
-        <button class="flex flex-col items-center gap-0.5 text-outline nav-bottom-item" data-section="memory">
-            <span class="material-symbols-outlined text-xl">memory</span>
-            <span class="font-mono text-[10px] uppercase">Memory</span>
-        </button>
-        <button class="flex flex-col items-center gap-0.5 text-outline nav-bottom-item" data-section="insights">
-            <span class="material-symbols-outlined text-xl">insights</span>
-            <span class="font-mono text-[10px] uppercase">Insights</span>
-        </button>
-        <button class="flex flex-col items-center gap-0.5 text-outline nav-bottom-item" data-section="health">
-            <span class="material-symbols-outlined text-xl">monitor_heart</span>
-            <span class="font-mono text-[10px] uppercase">Health</span>
-        </button>
-        <button class="flex flex-col items-center gap-0.5 text-outline nav-bottom-item" data-section="feeds">
-            <span class="material-symbols-outlined text-xl">rss_feed</span>
-            <span class="font-mono text-[10px] uppercase">Feeds</span>
-        </button>
-    </div>
-</nav>
 
 <!-- Main Content -->
 <main class="flex-grow pt-20 pb-24 md:pb-8">
@@ -1318,16 +1316,16 @@ void main() {
                         </div>
                         <input type="text" id="quick-capture-input" placeholder="Capture a thought, idea, or note..." 
                             class="w-full bg-surface border border-glass-border rounded-lg px-3 py-2 font-mono text-sm text-on-surface placeholder-outline focus:border-accent-sky focus:outline-none mb-2"/>
-                        <div class="flex gap-2">
+                        <div class="flex flex-col sm:flex-row gap-2">
                             <select id="quick-capture-type" class="bg-surface border border-glass-border rounded-lg px-2 py-1 font-mono text-xs text-outline focus:outline-none">
                                 <option value="thought">Thought</option>
                                 <option value="decision">Decision</option>
                                 <option value="note">Note</option>
                             </select>
-                            <select id="quick-capture-project" class="flex-1 bg-surface border border-glass-border rounded-lg px-2 py-1 font-mono text-xs text-outline focus:outline-none">
+                            <select id="quick-capture-project" class="flex-1 min-w-0 bg-surface border border-glass-border rounded-lg px-2 py-1 font-mono text-xs text-outline focus:outline-none">
                                 <option value="">Same project</option>
                             </select>
-                            <button id="btn-quick-capture" class="px-3 py-1 rounded-lg bg-accent-sky/20 text-accent-sky font-mono text-xs hover:bg-accent-sky/30 transition-all cursor-pointer">Capture</button>
+                            <button id="btn-quick-capture" class="w-full sm:w-auto px-3 py-1 rounded-lg bg-accent-sky/20 text-accent-sky font-mono text-xs hover:bg-accent-sky/30 transition-all cursor-pointer">Capture</button>
                         </div>
                     </div>
                 </div>
@@ -1469,11 +1467,11 @@ void main() {
                 </div>
             </div>
             <!-- Semantic search bar -->
-            <div class="flex gap-3 mb-4">
+            <div class="flex flex-col sm:flex-row gap-3 mb-4">
                 <input id="semantic-query" type="text" placeholder="Semantic search across citations..."
                     autocomplete="off" data-1p-ignore data-lpignore="true"
-                    class="flex-1 bg-surface border border-glass-border rounded-lg px-4 py-2 font-mono text-sm text-on-surface placeholder-outline focus:border-accent-periwinkle focus:outline-none"/>
-                <button id="semantic-search-btn" class="px-4 py-2 rounded-lg bg-accent-periwinkle/20 text-accent-periwinkle font-mono text-sm hover:bg-accent-periwinkle/30 transition-colors flex items-center gap-2">
+                    class="w-full sm:flex-1 min-w-0 bg-surface border border-glass-border rounded-lg px-4 py-2 font-mono text-sm text-on-surface placeholder-outline focus:border-accent-periwinkle focus:outline-none"/>
+                <button id="semantic-search-btn" class="w-full sm:w-auto justify-center px-4 py-2 rounded-lg bg-accent-periwinkle/20 text-accent-periwinkle font-mono text-sm hover:bg-accent-periwinkle/30 transition-colors flex items-center gap-2">
                     <span class="material-symbols-outlined text-sm">travel_explore</span>
                     Semantic
                 </button>
@@ -1815,13 +1813,13 @@ void main() {
                     <span class="material-symbols-outlined text-sm">swap_horiz</span>
                     Cross-Project Knowledge
                 </h3>
-                <div class="flex gap-2 mb-4">
+                <div class="flex flex-col sm:flex-row gap-2 mb-4">
                     <input type="text" id="cross-pollinate-query" placeholder="Describe a problem — e.g. 'flaky auth token refresh'"
-                        class="flex-1 bg-surface-raised border border-glass-border rounded-lg px-3 py-2 font-mono text-xs text-on-surface placeholder-outline focus:border-accent-lavender focus:outline-none"/>
-                    <button id="btn-suggest-approaches" title="Search how similar projects solved this problem" class="px-3 py-2 rounded-lg bg-accent-lavender/20 text-accent-lavender font-mono text-xs hover:bg-accent-lavender/30 transition-all cursor-pointer shrink-0">
+                        class="w-full sm:flex-1 min-w-0 bg-surface-raised border border-glass-border rounded-lg px-3 py-2 font-mono text-xs text-on-surface placeholder-outline focus:border-accent-lavender focus:outline-none"/>
+                    <button id="btn-suggest-approaches" title="Search how similar projects solved this problem" class="w-full sm:w-auto px-3 py-2 rounded-lg bg-accent-lavender/20 text-accent-lavender font-mono text-xs hover:bg-accent-lavender/30 transition-all cursor-pointer shrink-0">
                         Suggest Approaches
                     </button>
-                    <button id="btn-copy-cross-pollinate-briefing" title="Copy a markdown briefing of cross-project knowledge for context injection" class="px-2 py-2 rounded-lg border border-glass-border text-outline hover:text-accent-lavender hover:border-accent-lavender/40 transition-all cursor-pointer shrink-0">
+                    <button id="btn-copy-cross-pollinate-briefing" title="Copy a markdown briefing of cross-project knowledge for context injection" class="w-full sm:w-auto px-2 py-2 rounded-lg border border-glass-border text-outline hover:text-accent-lavender hover:border-accent-lavender/40 transition-all cursor-pointer shrink-0">
                         <span class="material-symbols-outlined text-sm">content_copy</span>
                     </button>
                 </div>
