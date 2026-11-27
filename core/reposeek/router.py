@@ -11,12 +11,14 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from core.reposeek.github_client import search_github
 from core.reposeek.models import RepoResult, SeekQuery
 from core.reposeek.scoring import score_results
+from core.reposeek.seed import scan_from_seed
 from core.reposeek.storage import RepoSeekStore
+from core.reposeek.text import extract_search_terms as _extract_search_terms
 from core.result import Err
 
 logger = logging.getLogger("reposeek.router")
@@ -41,6 +43,12 @@ class ItemScanRequest(BaseModel):
 class ExcludeRequest(BaseModel):
     url: str
     title: str = ""
+
+
+class SeedRequest(BaseModel):
+    project: str
+    repo_url: str = Field(..., max_length=300)
+    enrich: bool = True
 
 
 def _validate_project(name: str) -> str:
@@ -104,40 +112,6 @@ async def _fetch_readme_as_profile(project: str) -> dict | None:
             }
     except (httpx.ConnectError, httpx.TimeoutException):
         return None
-
-
-def _extract_search_terms(description: str, max_words: int = 3) -> str:
-    """Extract the most meaningful keywords from a description.
-
-    Drops stop-words, short tokens, verbs, and common filler.
-    Keeps up to *max_words* terms — GitHub search treats each word as required,
-    so fewer words = more results. 3 words is the sweet spot.
-    """
-    stop = {
-        "a", "an", "the", "and", "or", "but", "in", "on", "at", "to", "for",
-        "of", "with", "by", "from", "is", "it", "as", "be", "are", "was",
-        "were", "been", "being", "have", "has", "had", "do", "does", "did",
-        "will", "would", "could", "should", "may", "might", "can", "shall",
-        "that", "this", "these", "those", "not", "no", "nor", "if", "then",
-        "so", "up", "out", "its", "into", "across", "about", "than", "via",
-        "also", "just", "use", "used", "using", "all", "each", "every",
-        "built", "based", "using", "like", "well", "new", "fast", "simple",
-        "radical", "veracity", "principles", "next-gen", "generation",
-    }
-    words = description.split()
-    keywords = []
-    for w in words:
-        clean = w.lower().strip(".,;:!?\"'()-")
-        if len(clean) <= 2:
-            continue
-        if clean in stop:
-            continue
-        # Skip verbs/adj suffixes
-        if len(clean) > 4 and (clean.endswith("ing") or clean.endswith("ed") or clean.endswith("es")):
-            if clean not in {"agents", "models", "tools", "systems", "plugins", "tokens", "mirrors", "simulators"}:
-                continue
-        keywords.append(clean)
-    return " ".join(keywords[:max_words])
 
 
 async def _do_scan(project: str) -> dict:
@@ -229,6 +203,34 @@ async def scan(project: str = Query(..., description="Project name to scan for")
     """
     project = _validate_project(project)
     return await _do_scan(project)
+
+
+_SEED_STATUS_BY_CODE = {
+    "VALIDATION_ERROR": 422,
+    "NOT_FOUND": 404,
+    "RATE_LIMITED": 503,
+    "NETWORK_ERROR": 502,
+    "HTTP_ERROR": 502,
+}
+
+
+@router.post("/seed")
+async def seed_scan(body: SeedRequest):
+    """Find repos similar to a seed repository URL.
+
+    Unlike /scan (which starts from a Tropelex project profile), this builds
+    an evidence fingerprint of the seed repo -- languages, topics, README,
+    dependency manifests, file-tree shape -- searches from several angles,
+    enriches candidates with their own dependency lists, and scores the
+    overlap. Persists a depth-0 batch carrying the seed summary.
+    """
+    project = _validate_project(body.project)
+    result = await scan_from_seed(project, body.repo_url, enrich=body.enrich)
+    if isinstance(result, Err):
+        status = _SEED_STATUS_BY_CODE.get(result.code, 500)
+        headers = {"Retry-After": "60"} if result.code == "RATE_LIMITED" else None
+        raise HTTPException(status_code=status, detail=result.error, headers=headers)
+    return result.value
 
 
 @router.post("/{project}/batches/{batch_id}/items/scan")
@@ -473,10 +475,14 @@ async def export_batches(
     lines = [f"# RepoSeek Export — {project}", ""]
     for b in batches:
         source_item = b.get("source_item")
-        lineage = (
-            f"Derived from: {source_item['title']} (round {b.get('depth', 0)})"
-            if source_item else "Initial scan"
-        )
+        seed = b.get("seed")
+        if source_item:
+            lineage = f"Derived from: {source_item['title']} (round {b.get('depth', 0)})"
+        elif seed:
+            deps = len(seed.get("dependencies", []))
+            lineage = f"Seed: {seed.get('repo')} ({deps} dependenc{'y' if deps == 1 else 'ies'})"
+        else:
+            lineage = "Initial scan"
         lines.append(f"## Batch {b.get('id')} — depth {b.get('depth', 0)}")
         lines.append(lineage)
         lines.append("")

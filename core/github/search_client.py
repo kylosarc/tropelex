@@ -44,8 +44,10 @@ def auth_headers(token: str | None) -> dict[str, str]:
 def parse_item(item: dict[str, Any]) -> RepoResult:
     """Convert a single GitHub Search API item into a RepoResult.
 
-    similarity_score and match_reasons are left as defaults — callers that
-    need scoring apply core.reposeek.scoring.score_results afterward.
+    Search items already carry topics/archived/fork/pushed_at, so parsing
+    them costs no extra API calls. similarity_score and match_reasons are
+    left as defaults — callers that need scoring apply
+    core.reposeek.scoring.score_results afterward.
     """
     return RepoResult(
         title=item.get("full_name", ""),
@@ -55,6 +57,10 @@ def parse_item(item: dict[str, Any]) -> RepoResult:
         stars=item.get("stargazers_count", 0),
         similarity_score=0.0,
         match_reasons=[],
+        topics=[t for t in (item.get("topics") or []) if t],
+        archived=bool(item.get("archived")),
+        fork=bool(item.get("fork")),
+        pushed_at=item.get("pushed_at"),
     )
 
 

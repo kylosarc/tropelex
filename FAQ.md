@@ -940,9 +940,19 @@ When you trigger a query rewrite:
 ### <a id="what-are-repo-seek-trending-tech-feeds-and-last30days-queries"></a>What are Repo Seek, Trending Tech Feeds, and Last30Days queries?
 
 Tropelex includes specialized research tools for open-source discovery:
-* **Repo Seek:** Searches GitHub repositories for code patterns and verified implementation examples.
+* **Repo Seek:** Finds GitHub repos similar to your project — or to a seed repo URL — by fingerprinting languages, topics, README text, dependency manifests, and file-tree shape. Results carry an inspectable language/topics/stars/description/dependency score breakdown, and the top candidates get their own manifests fetched so a shared stack can outrank raw popularity.
 * **Trending Tech Feed:** Monitors real-time developer trends and library releases.
 * **Last30Days Research (`/api/last30days/query`):** Executes time-bounded web searches constrained to the past 30 days to ensure recent library compatibility.
+
+**Seed scan:** paste a GitHub URL into the Repo Seek seed field, or call the API directly:
+
+```bash
+curl -X POST http://localhost:8766/api/reposeek/seed \
+  -H 'Content-Type: application/json' \
+  -d '{"project":"my-project","repo_url":"https://github.com/owner/repo"}'
+```
+
+Manifests parsed: `pyproject.toml`, `requirements.txt`, `package.json`, `go.mod`, `Cargo.toml`, `Gemfile`, `pom.xml`. Ubiquitous dev tooling (`pytest`, `ruff`, `eslint`, `@types/*`, …) stays in the fingerprint but is excluded from the overlap score so it can't drown out runtime dependencies. Set `GITHUB_TOKEN` or `GH_TOKEN` to raise GitHub's unauthenticated 60 requests/hour limit before running a seed scan with enrichment.
 </details>
 
 ---

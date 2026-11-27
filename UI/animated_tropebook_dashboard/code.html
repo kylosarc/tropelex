@@ -2736,7 +2736,27 @@ void main() {
                     </button>
                 </div>
             </div>
-            <p class="text-sm text-outline mb-4">Find GitHub repositories similar to your current project based on tech stack and description.</p>
+            <p class="text-sm text-outline mb-4">Find GitHub repositories similar to your current project, or paste a seed repository to compare against its dependencies, topics, and file-tree shape. Every result shows the evidence behind its score.</p>
+
+            <!-- Seed-repository scan -->
+            <div class="glass-panel rounded-xl p-4 mb-4 flex flex-col sm:flex-row sm:items-end gap-3">
+                <div class="flex-1 min-w-0">
+                    <label for="rs-seed-url" class="text-xs text-outline uppercase font-mono block mb-1">Seed repository</label>
+                    <input id="rs-seed-url" type="text" placeholder="https://github.com/owner/repo" class="w-full bg-surface border border-glass-border rounded px-3 py-2 text-sm font-mono" />
+                </div>
+                <button id="rs-seed-btn" class="px-4 py-2 rounded-lg bg-accent-sky/20 text-accent-sky font-mono text-sm hover:bg-accent-sky/30 transition-all cursor-pointer flex items-center justify-center gap-2 shrink-0">
+                    <span id="rs-seed-spinner" class="hidden">
+                        <svg class="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                        </svg>
+                    </span>
+                    <span id="rs-seed-btn-text">Find Similar to Seed</span>
+                </button>
+            </div>
+
+            <!-- Seed fingerprint summary -->
+            <div id="rs-seed-summary" class="hidden mb-4"></div>
 
             <!-- Lineage breadcrumb -- which batch a batch was derived from -->
             <div id="rs-lineage" class="hidden mb-4 text-xs font-mono text-outline flex items-center gap-1.5 flex-wrap"></div>

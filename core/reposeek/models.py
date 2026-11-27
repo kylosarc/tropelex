@@ -17,6 +17,12 @@ class RepoResult:
         stars: Current star count.
         similarity_score: Float 0-1 indicating relevance to the query.
         match_reasons: Human-readable explanations of why this repo matched.
+        topics: GitHub topic tags.
+        archived: Whether the repository is archived.
+        fork: Whether the repository is a fork.
+        pushed_at: ISO timestamp of the last push, when known.
+        dependencies: Normalized dependency names, populated by enrichment.
+        score_breakdown: Per-signal contribution to similarity_score.
     """
 
     title: str
@@ -26,6 +32,12 @@ class RepoResult:
     stars: int
     similarity_score: float
     match_reasons: list[str] = field(default_factory=list)
+    topics: list[str] = field(default_factory=list)
+    archived: bool = False
+    fork: bool = False
+    pushed_at: str | None = None
+    dependencies: list[str] = field(default_factory=list)
+    score_breakdown: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         """Serialize to a plain dict (safe for JSON, no circular refs)."""

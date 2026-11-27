@@ -60,11 +60,11 @@ def _build_queries(query: SeekQuery) -> list[str]:
     return queries
 
 
-async def search_github(query: SeekQuery) -> Result[list[RepoResult], Err]:
-    """Search GitHub with parallel API calls and return deduplicated results.
+async def search_github_queries(queries: list[str]) -> Result[list[RepoResult], Err]:
+    """Run explicit GitHub search query strings in parallel and merge results.
 
-    Up to 3 parallel requests: by query text, by language, by topics.
-    Returns Ok(list[RepoResult]) on success, Err on failure.
+    Callers that build their own query set (seed fingerprints) use this
+    directly; SeekQuery-based callers go through search_github.
     """
     token = get_token()
     if not token:
@@ -73,13 +73,12 @@ async def search_github(query: SeekQuery) -> Result[list[RepoResult], Err]:
             stacklevel=2,
         )
 
-    search_queries = _build_queries(query)
     headers = auth_headers(token)
 
     async with httpx.AsyncClient(
         headers=headers, timeout=DEFAULT_TIMEOUT
     ) as client:
-        tasks = [fetch_search_page(client, q) for q in search_queries]
+        tasks = [fetch_search_page(client, q) for q in queries]
         results: list[Result[list[dict[str, Any]], Err]] = await asyncio.gather(*tasks)
 
     # Propagate first error encountered
@@ -95,3 +94,12 @@ async def search_github(query: SeekQuery) -> Result[list[RepoResult], Err]:
     unique_items = deduplicate_results(all_items)
     repo_results = [parse_item(item) for item in unique_items]
     return Ok(value=repo_results)
+
+
+async def search_github(query: SeekQuery) -> Result[list[RepoResult], Err]:
+    """Search GitHub with parallel API calls and return deduplicated results.
+
+    Up to 3 parallel requests: by query text, by language, by topics.
+    Returns Ok(list[RepoResult]) on success, Err on failure.
+    """
+    return await search_github_queries(_build_queries(query))

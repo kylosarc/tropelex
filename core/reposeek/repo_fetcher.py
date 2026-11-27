@@ -1,0 +1,224 @@
+"""GitHub IO for RepoSeek fingerprints and candidate enrichment.
+
+Kept separate from the pure fingerprint module so parsing stays testable
+without HTTP, and separate from the seed pipeline so candidate generation
+and IO can be swapped independently.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import replace
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+from core.github.search_client import DEFAULT_TIMEOUT, auth_headers, get_token
+from core.reposeek.fingerprint import (
+    MANIFEST_PARSERS,
+    RepoFingerprint,
+    build_fingerprint,
+    manifest_candidates,
+    parse_manifest,
+)
+from core.reposeek.models import RepoResult
+from core.result import Err, Ok, Result
+
+logger = logging.getLogger("reposeek.repo_fetcher")
+
+GITHUB_API_URL = "https://api.github.com"
+README_MAX_CHARS = 6_000
+MAX_ENRICHED_RESULTS = 8
+
+
+def _headers(accept: str | None = None) -> dict[str, str]:
+    headers = auth_headers(get_token())
+    if accept:
+        headers["Accept"] = accept
+    return headers
+
+
+async def _request(
+    client: httpx.AsyncClient, path: str, accept: str | None = None
+) -> Result[httpx.Response, Err]:
+    """GET a GitHub API path, mapping transport/status failures to Err."""
+    try:
+        response = await client.get(f"{GITHUB_API_URL}{path}", headers=_headers(accept))
+    except httpx.ConnectError as exc:
+        logger.warning("GitHub connection failed for %s: %s", path, exc)
+        return Err(error=f"Connection failed: {exc}", code="NETWORK_ERROR")
+    except httpx.TimeoutException as exc:
+        logger.warning("GitHub request timed out for %s: %s", path, exc)
+        return Err(error=f"Request timed out: {exc}", code="NETWORK_ERROR")
+
+    if response.status_code in (403, 429):
+        return Err(error="GitHub API rate limit exceeded", code="RATE_LIMITED")
+    if response.status_code == 404:
+        return Err(error=f"GitHub resource not found: {path}", code="NOT_FOUND")
+    if response.status_code >= 400:
+        return Err(
+            error=f"GitHub API error {response.status_code} for {path}",
+            code="HTTP_ERROR",
+            details={"status": response.status_code},
+        )
+    return Ok(value=response)
+
+
+async def _get_json(
+    client: httpx.AsyncClient, path: str
+) -> Result[Any, Err]:
+    result = await _request(client, path)
+    if isinstance(result, Err):
+        return result
+    try:
+        return Ok(value=result.value.json())
+    except ValueError as exc:
+        return Err(error=f"Invalid JSON from GitHub: {exc}", code="HTTP_ERROR")
+
+
+async def _get_text(
+    client: httpx.AsyncClient, path: str, accept: str
+) -> Result[str, Err]:
+    result = await _request(client, path, accept=accept)
+    if isinstance(result, Err):
+        return result
+    return Ok(value=result.value.text)
+
+
+async def fetch_repo_fingerprint(
+    repo: str, client: httpx.AsyncClient | None = None
+) -> Result[RepoFingerprint, Err]:
+    """Fetch metadata, README, languages, file tree, and manifests for *repo*.
+
+    Metadata is required; every other read is best-effort, because a repo
+    without a README or manifest is still a valid seed.
+    """
+    if client is not None:
+        return await _build_fingerprint(client, repo)
+
+    async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT) as own_client:
+        return await _build_fingerprint(own_client, repo)
+
+
+async def _build_fingerprint(
+    client: httpx.AsyncClient, repo: str
+) -> Result[RepoFingerprint, Err]:
+    metadata_r, readme_r, languages_r, contents_r = await asyncio.gather(
+        _get_json(client, f"/repos/{repo}"),
+        _get_text(client, f"/repos/{repo}/readme", "application/vnd.github.raw+json"),
+        _get_json(client, f"/repos/{repo}/languages"),
+        _get_json(client, f"/repos/{repo}/contents"),
+    )
+
+    if isinstance(metadata_r, Err):
+        return metadata_r
+
+    metadata = metadata_r.value if isinstance(metadata_r.value, dict) else {}
+    readme = readme_r.value[:README_MAX_CHARS] if isinstance(readme_r, Ok) else ""
+    languages = languages_r.value if isinstance(languages_r, Ok) else {}
+    entries = contents_r.value if isinstance(contents_r, Ok) else []
+    if not isinstance(entries, list):
+        entries = []
+
+    present = {
+        entry.get("name")
+        for entry in entries
+        if entry.get("type") == "file" and entry.get("name") in MANIFEST_PARSERS
+    }
+    manifest_texts: dict[str, str] = {}
+    if present:
+        names = sorted(present)
+        fetched = await asyncio.gather(
+            *[
+                _get_text(
+                    client,
+                    f"/repos/{repo}/contents/{quote(name, safe='')}",
+                    "application/vnd.github.raw+json",
+                )
+                for name in names
+            ]
+        )
+        for name, text_r in zip(names, fetched):
+            if isinstance(text_r, Ok):
+                manifest_texts[name] = text_r.value
+
+    fingerprint = build_fingerprint(
+        repo=repo,
+        metadata=metadata,
+        languages=languages if isinstance(languages, dict) else {},
+        readme=readme,
+        root_entries=entries,
+        manifest_texts=manifest_texts,
+    )
+    return Ok(value=fingerprint)
+
+
+async def fetch_candidate_dependencies(
+    client: httpx.AsyncClient, repo: str, language: str | None
+) -> tuple[list[str], str | None]:
+    """Best-effort dependency list for one candidate.
+
+    Reads the repo root once to learn which manifest exists, then fetches a
+    single manifest in language-priority order. Failures return an empty
+    list rather than aborting the scan -- the candidate still ranks on the
+    other signals.
+    """
+    contents_r = await _get_json(client, f"/repos/{repo}/contents")
+    if isinstance(contents_r, Err) or not isinstance(contents_r.value, list):
+        return [], None
+
+    files = {
+        entry.get("name")
+        for entry in contents_r.value
+        if entry.get("type") == "file" and entry.get("name") in MANIFEST_PARSERS
+    }
+    if not files:
+        return [], None
+
+    ordered = [name for name in manifest_candidates(language) if name in files]
+    if not ordered:
+        return [], None
+
+    filename = ordered[0]
+    text_r = await _get_text(
+        client,
+        f"/repos/{repo}/contents/{quote(filename, safe='')}",
+        "application/vnd.github.raw+json",
+    )
+    if isinstance(text_r, Err):
+        return [], None
+    return sorted(parse_manifest(filename, text_r.value)), filename
+
+
+async def enrich_results(
+    results: list[RepoResult],
+    limit: int = MAX_ENRICHED_RESULTS,
+    client: httpx.AsyncClient | None = None,
+) -> list[RepoResult]:
+    """Attach dependency lists to the first *limit* results, concurrently."""
+    if not results or limit <= 0:
+        return list(results)
+
+    head = results[:limit]
+    tail = results[limit:]
+
+    async def _run(active_client: httpx.AsyncClient) -> list[RepoResult]:
+        enriched = await asyncio.gather(
+            *[
+                fetch_candidate_dependencies(active_client, repo.title, repo.language)
+                for repo in head
+            ]
+        )
+        return [
+            replace(repo, dependencies=deps) if deps else repo
+            for repo, (deps, _manifest) in zip(head, enriched)
+        ]
+
+    if client is not None:
+        head = await _run(client)
+    else:
+        async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT) as own_client:
+            head = await _run(own_client)
+    return head + tail

@@ -7,6 +7,7 @@
   'use strict';
 
   const SCAN_ENDPOINT = '/api/reposeek/scan';
+  const SEED_ENDPOINT = '/api/reposeek/seed';
   const MAX_DEPTH = 2;
   const MAX_ITEM_SCANS_PER_BATCH = 3;
 
@@ -40,6 +41,66 @@
     return `<span class="inline-block bg-accent-sky/10 text-accent-sky border border-accent-sky/20 px-2 py-0.5 rounded font-code-sm text-code-sm">${escapeHtml(reason)}</span>`;
   }
 
+  /** Human labels for the raw score signals returned by the scoring engine. */
+  const BREAKDOWN_LABELS = {
+    language: 'lang',
+    topics: 'topics',
+    stars: 'stars',
+    description: 'desc',
+    dependency: 'deps',
+  };
+
+  /** Render the per-signal score breakdown (raw 0-1 signals). */
+  function renderBreakdown(repo) {
+    const breakdown = repo.score_breakdown || {};
+    const parts = Object.entries(BREAKDOWN_LABELS)
+      .filter(([key]) => Number(breakdown[key] || 0) > 0)
+      .map(([key, label]) => {
+        const value = Number(breakdown[key]).toFixed(2);
+        return `<span class="inline-block bg-surface-raised/60 text-outline border border-glass-border px-1.5 py-0.5 rounded font-code-sm text-code-sm" title="Raw ${escapeHtml(key)} signal (0-1)">${label} ${value}</span>`;
+      });
+    return parts.length ? parts.join(' ') : '<span class="text-outline">—</span>';
+  }
+
+  /** Render the seed fingerprint summary above the results, if this batch has one. */
+  function renderSeedSummary(seed) {
+    const el = document.getElementById('rs-seed-summary');
+    if (!el) return;
+    if (!seed || !seed.repo) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+      return;
+    }
+
+    const chips = [];
+    const repoUrl = `https://github.com/${seed.repo}`;
+    chips.push(`<a href="${escapeHtml(repoUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-accent-lavender/15 text-accent-lavender border border-accent-lavender/30 font-mono text-xs hover:underline"><span class="material-symbols-outlined text-[14px]">target</span>${escapeHtml(seed.repo)}</a>`);
+    if (seed.language) {
+      chips.push(`<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-raised/60 text-on-surface-variant border border-glass-border font-mono text-xs">${escapeHtml(seed.language)}</span>`);
+    }
+    const depCount = Array.isArray(seed.dependencies) ? seed.dependencies.length : 0;
+    const scoredCount = Number.isFinite(seed.scored_dependency_count) ? seed.scored_dependency_count : depCount;
+    const depLabel = scoredCount !== depCount
+      ? `${depCount} dependencies (${scoredCount} scored)`
+      : `${depCount} dependenc${depCount === 1 ? 'y' : 'ies'}`;
+    chips.push(`<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-accent-sky/10 text-accent-sky border border-accent-sky/20 font-mono text-xs" title="Ubiquitous dev tooling is excluded from the overlap score">${depLabel}</span>`);
+    const topicCount = Array.isArray(seed.topics) ? seed.topics.length : 0;
+    if (topicCount) {
+      chips.push(`<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-raised/60 text-on-surface-variant border border-glass-border font-mono text-xs">${topicCount} topic${topicCount === 1 ? '' : 's'}</span>`);
+    }
+    for (const [key, label] of [['has_tests', 'tests'], ['has_ci', 'CI'], ['has_docker', 'Docker']]) {
+      if (seed[key]) {
+        chips.push(`<span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-accent-lime/10 text-accent-lime border border-accent-lime/20 font-mono text-xs">${label}</span>`);
+      }
+    }
+
+    el.classList.remove('hidden');
+    el.innerHTML = `<div class="flex items-center gap-2 flex-wrap">
+      <span class="text-xs font-mono uppercase tracking-wider text-outline">Seed fingerprint</span>
+      ${chips.join('')}
+    </div>`;
+  }
+
   /** Render the lineage breadcrumb strip above the results table. */
   function renderLineage() {
     const el = document.getElementById('rs-lineage');
@@ -71,6 +132,7 @@
 
     const repos = batch.repos || [];
     if (exportControls) exportControls.classList.remove('hidden');
+    renderSeedSummary(batch.seed);
 
     if (!Array.isArray(repos) || repos.length === 0) {
       wrapper.classList.add('hidden');
@@ -102,6 +164,10 @@
       const reasonsHtml = Array.isArray(reasons) && reasons.length > 0
         ? reasons.map(renderReason).join(' ')
         : '<span class="text-outline">—</span>';
+      const hasBreakdown = repo.score_breakdown && Object.keys(repo.score_breakdown).length > 0;
+      const breakdownHtml = hasBreakdown
+        ? `<div class="flex flex-wrap gap-1 mt-1.5">${renderBreakdown(repo)}</div>`
+        : '';
       const description = repo.description || '';
 
       return `<tr class="border-b border-glass-border hover:bg-surface-container/30 transition-colors" data-url="${safeUrl}">
@@ -114,6 +180,7 @@
         <td class="py-3 px-3 md:px-4 font-code-sm text-accent-lime text-right whitespace-nowrap">${score}</td>
         <td class="py-3 px-3 md:px-4">
           <div class="flex flex-wrap gap-1">${reasonsHtml}</div>
+          ${breakdownHtml}
         </td>
         <td class="py-3 px-3 md:px-4">
           <div class="flex items-center gap-1.5 flex-wrap">
@@ -152,18 +219,22 @@
     const empty = document.getElementById('rs-empty');
     const wrapper = document.getElementById('rs-results-wrapper');
     const tbody = document.getElementById('rs-results-body');
+    const seedSummary = document.getElementById('rs-seed-summary');
 
     if (error) { error.classList.add('hidden'); error.innerHTML = ''; }
     if (empty) { empty.classList.add('hidden'); empty.innerHTML = ''; }
     if (wrapper) wrapper.classList.add('hidden');
     if (tbody) tbody.innerHTML = '';
+    if (seedSummary) { seedSummary.classList.add('hidden'); seedSummary.innerHTML = ''; }
   }
 
-  /** Set loading state — spinner visible, button disabled, scan line active. */
+  /** Set loading state — spinner visible, buttons disabled, scan line active. */
   function setLoading(loading) {
     const btn = document.getElementById('rs-scan-btn');
     const spinner = document.getElementById('rs-spinner');
     const btnText = document.getElementById('rs-btn-text');
+    const seedBtn = document.getElementById('rs-seed-btn');
+    const seedSpinner = document.getElementById('rs-seed-spinner');
 
     if (btn) {
       btn.disabled = loading;
@@ -171,6 +242,8 @@
     }
     if (spinner) spinner.classList.toggle('hidden', !loading);
     if (btnText) btnText.classList.toggle('hidden', loading);
+    if (seedBtn) seedBtn.disabled = loading;
+    if (seedSpinner) seedSpinner.classList.toggle('hidden', !loading);
   }
 
   function apiErrorMessage(res, detail) {
@@ -219,6 +292,53 @@
       const data = await res.json();
       currentBatch = data;
       breadcrumbTrail = [{ label: project, batchId: null }];
+      renderLineage();
+      renderResults(data);
+    } catch (err) {
+      renderError(`Network error: ${err.message || 'Could not reach the server.'}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  /** "Find Similar to Seed" — build a fingerprint from a repo URL and scan from it. */
+  async function runSeedScan() {
+    const project = getProject();
+    if (!project) {
+      renderError('No project selected. Select a project in the Memory tab first.');
+      return;
+    }
+
+    const input = document.getElementById('rs-seed-url');
+    const repoUrl = (input?.value || '').trim();
+    if (!repoUrl) {
+      renderError('Paste a GitHub repository URL or owner/repo first.');
+      return;
+    }
+
+    clearState();
+    setLoading(true);
+
+    try {
+      const res = await fetch(SEED_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ project, repo_url: repoUrl }),
+      });
+
+      if (!res.ok) {
+        const detail = await extractErrorDetail(res);
+        if (res.status === 503) {
+          renderError(`Rate limited: ${detail}`);
+        } else {
+          renderError(apiErrorMessage(res, detail));
+        }
+        return;
+      }
+
+      const data = await res.json();
+      currentBatch = data;
+      breadcrumbTrail = [{ label: `seed: ${(data.seed && data.seed.repo) || repoUrl}`, batchId: null }];
       renderLineage();
       renderResults(data);
     } catch (err) {
@@ -418,7 +538,10 @@
     if (!currentBatch) return;
     const repos = currentBatch.repos || [];
     const lines = [`# Repo Seek — ${getProject() || ''}`, ''];
-    if (currentBatch.source_item) {
+    if (currentBatch.seed) {
+      const deps = (currentBatch.seed.dependencies || []).length;
+      lines.push(`Seed: ${currentBatch.seed.repo} (${deps} dependenc${deps === 1 ? 'y' : 'ies'})`);
+    } else if (currentBatch.source_item) {
       lines.push(`Derived from: ${currentBatch.source_item.title} (round ${currentBatch.depth})`);
     } else {
       lines.push('Initial scan');
@@ -461,6 +584,15 @@
   function init() {
     const scanBtn = document.getElementById('rs-scan-btn');
     if (scanBtn) scanBtn.addEventListener('click', runScan);
+
+    const seedBtn = document.getElementById('rs-seed-btn');
+    if (seedBtn) seedBtn.addEventListener('click', runSeedScan);
+    const seedInput = document.getElementById('rs-seed-url');
+    if (seedInput) {
+      seedInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') runSeedScan();
+      });
+    }
 
     const lineageEl = document.getElementById('rs-lineage');
     if (lineageEl) {
