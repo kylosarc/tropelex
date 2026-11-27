@@ -356,9 +356,11 @@ cd tropelex
 # With uv (recommended)
 uv venv
 uv pip install -r requirements.txt
+uv pip install -e .        # installs the `tropelex` command
 
 # Or with pip
-pip install -r requirements.txt</code></pre>
+pip install -r requirements.txt
+pip install -e .           # installs the `tropelex` command</code></pre>
 </div>
 
 <div class="glass-card rounded-2xl p-6 border-engine">
@@ -370,8 +372,34 @@ BRAVE_SEARCH_API_KEY=your-brave-key-here   # optional</code></pre>
 
 <div class="glass-card rounded-2xl p-6 border-engine">
 <h2 id="start-the-server" class="font-headline-md text-lg font-bold text-on-surface mb-3 flex items-center gap-2"><span class="material-symbols-outlined text-primary">looks_3</span> Start the server</h2>
-<pre tabindex="0"><code>python -m core.tropebook.web.server</code></pre>
-<p class="text-sm text-on-surface-variant leading-relaxed mt-2">Then open <code>http://localhost:8766</code> in your browser.</p>
+<pre tabindex="0"><code>source .venv/bin/activate
+tropelex up</code></pre>
+<p class="text-sm text-on-surface-variant leading-relaxed mt-2">Then open <code>http://localhost:8766</code> in your browser. If the <code>tropelex</code> command is not on your PATH, use <code>.venv/bin/tropelex up</code> or <code>uv run tropelex up</code>.</p>
+</div>
+
+<div class="glass-card rounded-2xl p-6 border-engine">
+<h2 id="automation-quickstart" class="font-headline-md text-lg font-bold text-on-surface mb-3 flex items-center gap-2"><span class="material-symbols-outlined text-primary">bolt</span> Automation quickstart</h2>
+<pre tabindex="0"><code>tropelex init              # hooks + server + doctor
+tropelex hooks install     # tracked .githooks
+tropelex opencode install  # global OpenCode V2 plugin
+tropelex doctor            # verify the full setup</code></pre>
+<p class="text-sm text-on-surface-variant leading-relaxed mt-2">Passive capture then works without slash commands: the OpenCode plugin injects project context and records a session summary + friction scan on <code>session.idle</code>. Decision-shaped text becomes reviewable drafts:</p>
+<pre tabindex="0"><code>tropelex drafts list
+tropelex drafts promote &lt;draft_id&gt; --category general
+tropelex drafts dismiss &lt;draft_id&gt;
+tropelex events --limit 20</code></pre>
+</div>
+
+<div class="glass-card rounded-2xl p-6 border-engine">
+<h2 id="remote-and-mobile-access" class="font-headline-md text-lg font-bold text-on-surface mb-3 flex items-center gap-2"><span class="material-symbols-outlined text-primary">devices</span> Remote &amp; mobile access</h2>
+<p class="text-sm text-on-surface-variant leading-relaxed mb-2">The dashboard is responsive down to a 390px phone viewport: the sidebar becomes a slide-out menu, primary sections move to the bottom navigation, and section controls stack vertically.</p>
+<p class="text-sm text-on-surface-variant leading-relaxed mb-2">For access from another device on your tailnet:</p>
+<pre tabindex="0"><code>tailscale serve --bg --yes --https=8443 http://127.0.0.1:8766</code></pre>
+<p class="text-sm text-on-surface-variant leading-relaxed">Open <code>https://your-machine.your-tailnet.ts.net:8443/</code>. If HTTPS or MagicDNS fails on a client, add a tailnet-only HTTP listener:</p>
+<pre tabindex="0"><code>tailscale serve --bg --yes --http=8080 http://127.0.0.1:8766</code></pre>
+<p class="text-sm text-on-surface-variant leading-relaxed">Then use <code>http://your-machine.your-tailnet.ts.net:8080/</code>. Tailscale Serve routes by hostname, so the raw <code>100.x.y.z</code> IP is not a valid URL for it.</p>
+<p class="text-sm text-on-surface-variant leading-relaxed mt-2"><strong class="text-on-surface">Windows DNS error?</strong> If the hostname cannot be resolved, add this line to <code>C:\Windows\System32\drivers\etc\hosts</code> as Administrator, then run <code>ipconfig /flushdns</code>:</p>
+<pre tabindex="0"><code>100.117.98.36  your-machine.your-tailnet.ts.net</code></pre>
 </div>
 
 <div class="glass-card rounded-2xl p-6 border-engine">
@@ -387,7 +415,8 @@ BRAVE_SEARCH_API_KEY=your-brave-key-here   # optional</code></pre>
 
 <div class="glass-card rounded-2xl p-6 border-engine">
 <h2 id="using-it-from-an-ai-coding-agent" class="font-headline-md text-lg font-bold text-on-surface mb-3 flex items-center gap-2"><span class="material-symbols-outlined text-primary">terminal</span> Using it from an AI coding agent</h2>
-<p class="text-sm text-on-surface-variant leading-relaxed mb-2">A project-scoped <code>.mcp.json</code> is committed at the repo root, so opening the cloned repo in Claude Code registers the <code>tropelex</code> MCP server automatically — no manual setup. For other MCP clients, or Emacs/OpenCode specifically, see the full <a class="text-indigo-300 underline hover:text-indigo-200" href="index.html#mcp-server">Documentation</a> for setup steps.</p>
+<p class="text-sm text-on-surface-variant leading-relaxed mb-2">A project-scoped <code>.mcp.json</code> is committed at the repo root, so opening the cloned repo in Claude Code registers the <code>tropelex</code> MCP server automatically — no manual setup. For OpenCode, run <code>tropelex opencode install</code> once to install the V2 plugin globally.</p>
+<p class="text-sm text-on-surface-variant leading-relaxed">For other MCP clients or Emacs, see the full <a class="text-indigo-300 underline hover:text-indigo-200" href="index.html#mcp-server">Documentation</a> for setup steps.</p>
 </div>
 
 </div>

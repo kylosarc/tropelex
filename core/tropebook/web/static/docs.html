@@ -1152,7 +1152,7 @@ uv pip install --python .venv/bin/python -r requirements.txt</code></pre>
 
 <h3 id="ai-tool-support-matrix" class="font-headline-md text-base font-bold text-purple-300 mb-1 flex items-center gap-2"><span class="material-symbols-outlined text-[18px]">grid_view</span> AI Tool Support Matrix</h3>
 <ul class="list-disc pl-6 text-on-surface-variant text-sm space-y-1">
-<li><strong>Claude Code / OpenCode:</strong> <code>.mcp.json</code> + <code>plugins/tropelex.js</code> plugin</li>
+<li><strong>Claude Code / OpenCode:</strong> <code>.mcp.json</code> + the OpenCode V2 plugin at <code>.opencode/plugins/tropelex/</code></li>
 <li><strong>Cursor &amp; Codex CLI:</strong> Shared Agent Skills standard deployed to <code>.agents/skills/</code> and <code>.cursor/skills/</code></li>
 <li><strong>Devin, Gemini CLI, Zed:</strong> Automatic slash command generation via MCP Prompts</li>
 <li><strong>Aider:</strong> Shell script integration invoked via <code>/run tropelex-record-decision</code></li>
@@ -1265,10 +1265,10 @@ uv pip install --python .venv/bin/python -r requirements.txt
 
 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-body-md">
 <div class="p-4 rounded-xl bg-emerald-950/20 border border-emerald-500/20">
-<strong class="text-emerald-200 text-sm block mb-1 flex items-center gap-1.5"><span class="material-symbols-outlined text-[16px]">terminal</span> OpenCode Plugin</strong>
-<p class="text-on-surface-variant mb-2">Defined in <code>.opencode/</code> and <code>plugins/tropelex.js</code>. Copy to your OpenCode plugins directory:</p>
-<pre class="my-0" tabindex="0"><code>cp plugins/tropelex.js ~/.config/opencode/plugins/tropelex.js</code></pre>
-<p class="text-on-surface-variant mt-2">Add <code>"tropelex"</code> to the <code>"plugin"</code> array in <code>~/.config/opencode/opencode.json</code>.</p>
+<strong class="text-emerald-200 text-sm block mb-1 flex items-center gap-1.5"><span class="material-symbols-outlined text-[16px]">terminal</span> OpenCode V2 Plugin</strong>
+<p class="text-on-surface-variant mb-2">Defined at <code>.opencode/plugins/tropelex/</code>. Install it globally with the CLI:</p>
+<pre class="my-0" tabindex="0"><code>tropelex opencode install</code></pre>
+<p class="text-on-surface-variant mt-2">The command copies the plugin to <code>~/.config/opencode/plugins/tropelex</code>, removes the old V1 <code>tropelex.js</code>, and cleans the legacy <code>"plugin"</code> entry. Restart OpenCode afterward.</p>
 </div>
 
 <div class="p-4 rounded-xl bg-emerald-950/20 border border-emerald-500/20">
@@ -1444,8 +1444,8 @@ uv pip install --python .venv/bin/python -r requirements.txt
 <tr class="border-b border-outline-variant/10"><td class="p-3.5 font-bold text-rose-300 font-mono text-xs"><code>OPENAI_API_KEY</code></td><td class="p-3.5 text-xs">AI Services</td><td class="p-3.5 text-xs">None (Fallback active)</td><td class="p-3.5">Enables <code>text-embedding-3-small</code> and <code>gpt-4o-mini</code> compression/refinement.</td></tr>
 <tr class="border-b border-outline-variant/10"><td class="p-3.5 font-bold text-rose-300 font-mono text-xs"><code>BRAVE_SEARCH_API_KEY</code></td><td class="p-3.5 text-xs">Deep Research</td><td class="p-3.5 text-xs">None</td><td class="p-3.5">Primary key for Brave search provider.</td></tr>
 <tr class="border-b border-outline-variant/10"><td class="p-3.5 font-bold text-rose-300 font-mono text-xs"><code>EXA_API_KEY</code> / <code>SERPER_API_KEY</code></td><td class="p-3.5 text-xs">Deep Research</td><td class="p-3.5 text-xs">None</td><td class="p-3.5">Fallback keys for Exa/Serper web research providers.</td></tr>
-<tr class="border-b border-outline-variant/10"><td class="p-3.5 font-bold text-rose-300 font-mono text-xs"><code>TROPELEX_COMPRESS_MIN</code></td><td class="p-3.5 text-xs">OpenCode</td><td class="p-3.5 font-mono text-xs"><code>80</code></td><td class="p-3.5">Prompt length threshold for automatic prompt compression.</td></tr>
-<tr class="border-b border-outline-variant/10"><td class="p-3.5 font-bold text-rose-300 font-mono text-xs"><code>TROPELEX_INJECT_CONTEXT</code></td><td class="p-3.5 text-xs">OpenCode</td><td class="p-3.5 font-mono text-xs"><code>true</code></td><td class="p-3.5">Automatically injects project context into new prompt sessions.</td></tr>
+<tr class="border-b border-outline-variant/10"><td class="p-3.5 font-bold text-rose-300 font-mono text-xs"><code>TROPELEX_ALLOWED_HOSTS</code></td><td class="p-3.5 text-xs">Server</td><td class="p-3.5 text-xs">Localhost only</td><td class="p-3.5">Comma-separated extra Host headers, e.g. a Tailscale Serve hostname.</td></tr>
+<tr class="border-b border-outline-variant/10"><td class="p-3.5 font-bold text-rose-300 font-mono text-xs"><code>TROPELEX_HOST</code> / <code>TROPELEX_PORT</code></td><td class="p-3.5 text-xs">Server</td><td class="p-3.5 font-mono text-xs"><code>127.0.0.1</code> / <code>8766</code></td><td class="p-3.5">Bind address. Docker sets the host to <code>0.0.0.0</code>.</td></tr>
 </tbody>
 </table>
 </div>

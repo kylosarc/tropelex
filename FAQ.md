@@ -102,6 +102,7 @@ Welcome to the **Tropelex Technical & Governance FAQ**. This comprehensive, deep
 - [HTTP 429 Too Many Requests — Agent Mutation Rates & Provider Throttling](#http-429-too-many-requests--agent-mutation-rates--provider-throttling)
 - [HTTP 500 Internal Server Error & 503 Service Unavailable — Server & Provider Failures](#http-500-internal-server-error--503-service-unavailable--server--provider-failures)
 - [System & OS Error Codes (Errno 98, Errno 13, Errno 2) & CLI Exit Codes](#system--os-error-codes-errno-98-errno-13-errno-2--cli-exit-codes)
+- [How do I access Tropelex from a phone or another device?](#how-do-i-access-tropelex-from-a-phone-or-another-device)
 
 ---
 
@@ -1479,6 +1480,36 @@ When running Tropelex from the command line, POSIX OS error numbers and CLI retu
 * **Exit Code `4`:** Pytest command-line usage syntax error.
 * **Exit Code `5`:** No tests were collected by Pytest.
 </details>
+
+---
+
+### <a id="how-do-i-access-tropelex-from-a-phone-or-another-device"></a>How do I access Tropelex from a phone or another device?
+
+The dashboard is responsive down to a 390px phone viewport: the sidebar becomes a slide-out menu, primary sections move to the bottom navigation, and section controls stack vertically.
+
+For remote access, use Tailscale Serve rather than exposing port `8766` directly:
+
+```bash
+tailscale serve --bg --yes --https=8443 http://127.0.0.1:8766
+```
+
+Then open `https://your-machine.your-tailnet.ts.net:8443/`.
+
+Tailscale Serve routes by hostname, so the raw `100.x.y.z` IP is not a valid URL for it.
+
+If HTTPS or MagicDNS fails on a client, add a tailnet-only HTTP listener:
+
+```bash
+tailscale serve --bg --yes --http=8080 http://127.0.0.1:8766
+```
+
+Then use `http://your-machine.your-tailnet.ts.net:8080/`. Tailscale still encrypts the traffic between tailnet devices.
+
+**Windows DNS error:** if Windows cannot resolve the hostname, add this line to `C:\Windows\System32\drivers\etc\hosts` as Administrator, then run `ipconfig /flushdns`:
+
+```text
+100.117.98.36  your-machine.your-tailnet.ts.net
+```
 
 ---
 
