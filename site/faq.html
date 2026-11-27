@@ -1548,6 +1548,7 @@ mv memory/.trash/MyProject.json memory/MyProject.json</code></pre></div>
   <div class="faq-expanded mt-4 pt-4 border-t border-outline-variant/15">
     <p class="text-sm text-on-surface-variant leading-relaxed my-2"><strong class="text-on-surface font-semibold">Seed scan:</strong> paste a GitHub URL into the Repo Seek seed field, or call the API directly:</p>
     <pre class="rounded-xl p-4 bg-surface-container-lowest border border-outline-variant/30 text-xs font-mono text-secondary overflow-x-auto"><code>curl -X POST http://localhost:8766/api/reposeek/seed \
+  -H "X-Tropelex-Key: $(grep '^TROPEL_EX_SECRET=' .env | cut -d= -f2-)" \
   -H 'Content-Type: application/json' \
   -d '{"project":"my-project","repo_url":"https://github.com/owner/repo"}'</code></pre>
     <p class="text-sm text-on-surface-variant leading-relaxed my-2">Manifests parsed: <code>pyproject.toml</code>, <code>requirements.txt</code>, <code>package.json</code>, <code>go.mod</code>, <code>Cargo.toml</code>, <code>Gemfile</code>, <code>pom.xml</code>. Ubiquitous dev tooling (<code>pytest</code>, <code>ruff</code>, <code>eslint</code>, <code>@types/*</code>, …) stays in the fingerprint but is excluded from the overlap score so it can't drown out runtime dependencies. Set <code>GITHUB_TOKEN</code> or <code>GH_TOKEN</code> to raise GitHub's unauthenticated 60 requests/hour limit before running a seed scan with enrichment.</p>

@@ -948,6 +948,7 @@ Tropelex includes specialized research tools for open-source discovery:
 
 ```bash
 curl -X POST http://localhost:8766/api/reposeek/seed \
+  -H "X-Tropelex-Key: $(grep '^TROPEL_EX_SECRET=' .env | cut -d= -f2-)" \
   -H 'Content-Type: application/json' \
   -d '{"project":"my-project","repo_url":"https://github.com/owner/repo"}'
 ```
