@@ -17,7 +17,7 @@ import json
 import math
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from urllib.parse import urlsplit
 
@@ -103,6 +103,7 @@ class RepoFingerprint:
     stars: int = 0
     archived: bool = False
     pushed_at: str | None = None
+    license: str | None = None
     readme: str = ""
     dependencies: list[str] = field(default_factory=list)
     manifests: list[str] = field(default_factory=list)
@@ -522,6 +523,29 @@ def manifest_candidates(language: str | None) -> tuple[str, ...]:
     return preferred + rest
 
 
+def _license_id(metadata: dict) -> str | None:
+    value = metadata.get("license")
+    if isinstance(value, dict):
+        return value.get("spdx_id") or value.get("key") or None
+    if isinstance(value, str):
+        return value or None
+    return None
+
+
+def shape_flags(
+    dirs: Iterable[str], files: Iterable[str]
+) -> tuple[bool, bool, bool]:
+    """Infer (has_tests, has_ci, has_docker) from a repo-root listing."""
+    directory_names = set(dirs)
+    file_names = set(files)
+    has_tests = bool(directory_names & _TEST_DIRS) or any(
+        name.startswith("test_") or name.endswith("_test.py") for name in file_names
+    )
+    has_ci = bool(directory_names & _CI_DIRS) or bool(file_names & _CI_FILES)
+    has_docker = bool(file_names & _DOCKER_FILES) or "docker" in directory_names
+    return has_tests, has_ci, has_docker
+
+
 def build_fingerprint(
     repo: str,
     metadata: dict,
@@ -554,9 +578,7 @@ def build_fingerprint(
     if not language and language_bytes:
         language = max(language_bytes, key=lambda name: language_bytes[name])
 
-    has_tests = bool(dirs & _TEST_DIRS) or any(
-        name.startswith("test_") or name.endswith("_test.py") for name in files
-    )
+    has_tests, has_ci, has_docker = shape_flags(dirs, files)
 
     return RepoFingerprint(
         repo=repo,
@@ -569,14 +591,15 @@ def build_fingerprint(
         stars=int(metadata.get("stargazers_count") or 0),
         archived=bool(metadata.get("archived")),
         pushed_at=metadata.get("pushed_at"),
+        license=_license_id(metadata),
         readme=readme,
         dependencies=sorted(dependencies),
         manifests=manifests,
         top_level_dirs=sorted(dirs),
         top_level_files=sorted(files),
         has_tests=has_tests,
-        has_ci=bool(dirs & _CI_DIRS) or bool(files & _CI_FILES),
-        has_docker=bool(files & _DOCKER_FILES) or "docker" in dirs,
+        has_ci=has_ci,
+        has_docker=has_docker,
     )
 
 
@@ -591,6 +614,7 @@ def fingerprint_summary(fingerprint: RepoFingerprint) -> dict:
         "stars": fingerprint.stars,
         "archived": fingerprint.archived,
         "pushed_at": fingerprint.pushed_at,
+        "license": fingerprint.license,
         "readme_excerpt": fingerprint.readme[:_README_EXCERPT_CHARS],
         "dependencies": fingerprint.dependencies,
         "scored_dependency_count": len(scoring_dependencies(fingerprint.dependencies)),
@@ -628,6 +652,7 @@ def fingerprint_to_profile(fingerprint: RepoFingerprint) -> dict:
         "topics": fingerprint.topics,
         "dependencies": fingerprint.dependencies,
         "seed_repo": fingerprint.repo,
+        "license": fingerprint.license,
     }
 
 

@@ -24,6 +24,7 @@ logger = logging.getLogger("reposeek.cache")
 
 DEFAULT_TTL_SECONDS = 24 * 60 * 60
 DEFAULT_MAX_ENTRIES = 500
+CACHE_VERSION = 2  # bump when cached payload shapes change
 
 
 class RepoSeekCache:
@@ -51,20 +52,25 @@ class RepoSeekCache:
     def _load(self, kind: str) -> dict[str, Any]:
         path = self._file(kind)
         if not path.exists():
-            return {"entries": {}}
+            return {"version": CACHE_VERSION, "entries": {}}
         try:
             with open(path) as handle:
                 data = json.load(handle)
         except (json.JSONDecodeError, OSError) as exc:
             logger.error("Corrupt or unreadable RepoSeek cache %s: %s", path, exc)
-            return {"entries": {}}
-        if not isinstance(data, dict) or not isinstance(data.get("entries"), dict):
-            return {"entries": {}}
+            return {"version": CACHE_VERSION, "entries": {}}
+        if (
+            not isinstance(data, dict)
+            or data.get("version") != CACHE_VERSION
+            or not isinstance(data.get("entries"), dict)
+        ):
+            return {"version": CACHE_VERSION, "entries": {}}
         return data
 
     def _save(self, kind: str, data: dict[str, Any]) -> None:
         path = self._file(kind)
         temp = path.with_suffix(".tmp")
+        data["version"] = CACHE_VERSION
         try:
             with open(temp, "w") as handle:
                 json.dump(data, handle, indent=2)

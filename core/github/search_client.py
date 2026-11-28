@@ -49,6 +49,11 @@ def parse_item(item: dict[str, Any]) -> RepoResult:
     left as defaults — callers that need scoring apply
     core.reposeek.scoring.score_results afterward.
     """
+    license_data = item.get("license")
+    license_id = None
+    if isinstance(license_data, dict):
+        license_id = license_data.get("spdx_id") or license_data.get("key")
+
     return RepoResult(
         title=item.get("full_name", ""),
         url=item.get("html_url", ""),
@@ -61,6 +66,7 @@ def parse_item(item: dict[str, Any]) -> RepoResult:
         archived=bool(item.get("archived")),
         fork=bool(item.get("fork")),
         pushed_at=item.get("pushed_at"),
+        license=license_id,
     )
 
 

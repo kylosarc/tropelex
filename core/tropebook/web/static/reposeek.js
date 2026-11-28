@@ -48,6 +48,8 @@
     stars: 'stars',
     description: 'desc',
     dependency: 'deps',
+    readme: 'readme',
+    file_tree: 'shape',
   };
 
   /** Render the per-signal score breakdown (raw 0-1 signals). */
@@ -77,6 +79,9 @@
     chips.push(`<a href="${escapeHtml(repoUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-accent-lavender/15 text-accent-lavender border border-accent-lavender/30 font-mono text-xs hover:underline"><span class="material-symbols-outlined text-[14px]">target</span>${escapeHtml(seed.repo)}</a>`);
     if (seed.language) {
       chips.push(`<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-raised/60 text-on-surface-variant border border-glass-border font-mono text-xs">${escapeHtml(seed.language)}</span>`);
+    }
+    if (seed.license) {
+      chips.push(`<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-raised/60 text-on-surface-variant border border-glass-border font-mono text-xs">${escapeHtml(seed.license)}</span>`);
     }
     const depCount = Array.isArray(seed.dependencies) ? seed.dependencies.length : 0;
     const scoredCount = Number.isFinite(seed.scored_dependency_count) ? seed.scored_dependency_count : depCount;
@@ -161,6 +166,7 @@
       const url = repo.url || repo.html_url || repo.repo_url || '#';
       const safeUrl = escapeHtml(url);
       const language = escapeHtml(repo.language || repo.lang || '—');
+      const license = escapeHtml(repo.license || '');
       const stars = formatNumber(repo.stars ?? repo.stargazers_count ?? repo.score_stars);
       const score = repo.similarity_score != null ? Number(repo.similarity_score).toFixed(2) : (repo.score != null ? Number(repo.score).toFixed(1) : '—');
       const reasons = repo.match_reasons || repo.reasons || [];
@@ -187,7 +193,7 @@
           <a href="${safeUrl}" target="_blank" rel="noopener noreferrer"
              class="text-accent-lavender hover:underline font-body-sm break-all">${title}</a>
         </td>
-        <td class="py-3 px-3 md:px-4 font-code-sm text-on-surface-variant whitespace-nowrap">${language}</td>
+        <td class="py-3 px-3 md:px-4 font-code-sm text-on-surface-variant whitespace-nowrap">${language}${license ? `<div class="text-[11px] text-outline/70">${license}</div>` : ''}</td>
         <td class="py-3 px-3 md:px-4 font-code-sm text-on-surface-variant text-right whitespace-nowrap">${stars}</td>
         <td class="py-3 px-3 md:px-4 font-code-sm text-accent-lime text-right whitespace-nowrap">${score}</td>
         <td class="py-3 px-3 md:px-4">

@@ -21,8 +21,11 @@ class RepoResult:
         archived: Whether the repository is archived.
         fork: Whether the repository is a fork.
         pushed_at: ISO timestamp of the last push, when known.
+        license: SPDX license identifier, when known.
         dependencies: Normalized dependency names, populated by enrichment.
         score_breakdown: Per-signal relevance (raw 0-1, before weighting).
+        readme_similarity: TF-IDF cosine against the seed README (seed scans).
+        file_tree_similarity: Top-level shape similarity to the seed.
         cluster_id: Representative repo title when this result is in a
             near-duplicate group, otherwise None.
         cluster_size: Number of repos in the group (1 when unique).
@@ -40,8 +43,11 @@ class RepoResult:
     archived: bool = False
     fork: bool = False
     pushed_at: str | None = None
+    license: str | None = None
     dependencies: list[str] = field(default_factory=list)
     score_breakdown: dict[str, float] = field(default_factory=dict)
+    readme_similarity: float = 0.0
+    file_tree_similarity: float = 0.0
     cluster_id: str | None = None
     cluster_size: int = 1
     duplicate_of: str | None = None

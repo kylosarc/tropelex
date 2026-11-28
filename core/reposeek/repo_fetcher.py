@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import quote
 
@@ -25,6 +25,7 @@ from core.reposeek.fingerprint import (
     parse_manifest,
 )
 from core.reposeek.models import RepoResult
+from core.reposeek.similarity import file_tree_similarity, readme_similarities
 from core.result import Err, Ok, Result
 
 logger = logging.getLogger("reposeek.repo_fetcher")
@@ -32,6 +33,16 @@ logger = logging.getLogger("reposeek.repo_fetcher")
 GITHUB_API_URL = "https://api.github.com"
 README_MAX_CHARS = 6_000
 MAX_ENRICHED_RESULTS = 8
+
+
+@dataclass(frozen=True)
+class CandidateEvidence:
+    """Everything one candidate lookup yields, cached as a single unit."""
+
+    dependencies: list[str]
+    manifest: str | None
+    top_level_dirs: list[str]
+    top_level_files: list[str]
 
 
 def _headers(accept: str | None = None) -> dict[str, str]:
@@ -172,42 +183,101 @@ async def _build_fingerprint(
     return Ok(value=fingerprint)
 
 
-async def fetch_candidate_dependencies(
+async def fetch_readme(
+    client: httpx.AsyncClient,
+    repo: str,
+    cache: RepoSeekCache | None = None,
+    refresh: bool = False,
+) -> str:
+    """Best-effort README text, cached (including the no-README case)."""
+    if cache is not None and not refresh:
+        cached = cache.get("readmes", repo)
+        if isinstance(cached, str):
+            return cached
+
+    text_r = await _get_text(
+        client, f"/repos/{repo}/readme", "application/vnd.github.raw+json"
+    )
+    if isinstance(text_r, Ok):
+        text = text_r.value[:README_MAX_CHARS]
+        if cache is not None:
+            cache.put("readmes", repo, text)
+        return text
+    if isinstance(text_r, Err) and text_r.code == "NOT_FOUND" and cache is not None:
+        cache.put("readmes", repo, "")
+    return ""
+
+
+async def fetch_candidate_evidence(
     client: httpx.AsyncClient,
     repo: str,
     language: str | None,
     cache: RepoSeekCache | None = None,
     refresh: bool = False,
-) -> tuple[list[str], str | None]:
-    """Best-effort dependency list for one candidate.
+) -> CandidateEvidence:
+    """Fetch dependencies and root shape for one candidate.
 
-    Reads the repo root once to learn which manifest exists, then fetches a
-    single manifest in language-priority order. Failures return an empty
-    list rather than aborting the scan -- the candidate still ranks on the
-    other signals. Successful lookups (including "no manifest") are cached.
+    Reads the repo root once to learn which manifest exists and what the
+    top-level layout looks like, then fetches a single manifest in
+    language-priority order. Failures return empty evidence rather than
+    aborting the scan. Successful lookups are cached, including the
+    "no manifest" case.
     """
     if cache is not None and not refresh:
-        cached = cache.get("dependencies", repo)
+        cached = cache.get("candidate_evidence", repo)
         if isinstance(cached, dict) and isinstance(cached.get("dependencies"), list):
-            return [str(dep) for dep in cached["dependencies"]], cached.get("manifest")
+            return CandidateEvidence(
+                dependencies=[str(dep) for dep in cached["dependencies"]],
+                manifest=cached.get("manifest"),
+                top_level_dirs=[
+                    str(name) for name in cached.get("top_level_dirs", []) if name
+                ],
+                top_level_files=[
+                    str(name) for name in cached.get("top_level_files", []) if name
+                ],
+            )
 
     contents_r = await _get_json(client, f"/repos/{repo}/contents")
     if isinstance(contents_r, Err) or not isinstance(contents_r.value, list):
-        return [], None
+        return CandidateEvidence([], None, [], [])
 
+    entries = contents_r.value
+    dirs = sorted(
+        {
+            entry.get("name")
+            for entry in entries
+            if entry.get("type") == "dir" and entry.get("name")
+        }
+    )
     files = {
         entry.get("name")
-        for entry in contents_r.value
-        if entry.get("type") == "file" and entry.get("name") in MANIFEST_PARSERS
+        for entry in entries
+        if entry.get("type") == "file" and entry.get("name")
     }
-    if not files:
-        if cache is not None:
-            cache.put("dependencies", repo, {"dependencies": [], "manifest": None})
-        return [], None
+    files_sorted = sorted(files)
+    manifest_files = {name for name in files if name in MANIFEST_PARSERS}
 
-    ordered = [name for name in manifest_candidates(language) if name in files]
+    def _store(dependencies: list[str], manifest: str | None) -> None:
+        if cache is not None:
+            cache.put(
+                "candidate_evidence",
+                repo,
+                {
+                    "dependencies": dependencies,
+                    "manifest": manifest,
+                    "top_level_dirs": dirs,
+                    "top_level_files": files_sorted,
+                },
+            )
+
+    if not manifest_files:
+        _store([], None)
+        return CandidateEvidence([], None, dirs, files_sorted)
+
+    ordered = [name for name in manifest_candidates(language) if name in manifest_files]
     if not ordered:
-        return [], None
+        _store([], None)
+        return CandidateEvidence([], None, dirs, files_sorted)
 
     filename = ordered[0]
     text_r = await _get_text(
@@ -216,15 +286,25 @@ async def fetch_candidate_dependencies(
         "application/vnd.github.raw+json",
     )
     if isinstance(text_r, Err):
-        return [], None
+        return CandidateEvidence([], None, dirs, files_sorted)
+
     dependencies = sorted(parse_manifest(filename, text_r.value))
-    if cache is not None:
-        cache.put(
-            "dependencies",
-            repo,
-            {"dependencies": dependencies, "manifest": filename},
-        )
-    return dependencies, filename
+    _store(dependencies, filename)
+    return CandidateEvidence(dependencies, filename, dirs, files_sorted)
+
+
+async def fetch_candidate_dependencies(
+    client: httpx.AsyncClient,
+    repo: str,
+    language: str | None,
+    cache: RepoSeekCache | None = None,
+    refresh: bool = False,
+) -> tuple[list[str], str | None]:
+    """Backward-compatible dependency-only view of candidate evidence."""
+    evidence = await fetch_candidate_evidence(
+        client, repo, language, cache=cache, refresh=refresh
+    )
+    return evidence.dependencies, evidence.manifest
 
 
 async def enrich_results(
@@ -233,8 +313,15 @@ async def enrich_results(
     client: httpx.AsyncClient | None = None,
     cache: RepoSeekCache | None = None,
     refresh: bool = False,
+    seed: RepoFingerprint | None = None,
 ) -> list[RepoResult]:
-    """Attach dependency lists to the first *limit* results, concurrently."""
+    """Attach dependency, README, and file-tree evidence to top results.
+
+    README similarity is computed across the enriched head as one TF-IDF
+    corpus so shared boilerplate is down-weighted. File-tree similarity uses
+    the root listing already fetched for dependency detection, costing no
+    extra request.
+    """
     if not results or limit <= 0:
         return list(results)
 
@@ -242,18 +329,41 @@ async def enrich_results(
     tail = results[limit:]
 
     async def _run(active_client: httpx.AsyncClient) -> list[RepoResult]:
-        enriched = await asyncio.gather(
+        evidence = await asyncio.gather(
             *[
-                fetch_candidate_dependencies(
+                fetch_candidate_evidence(
                     active_client, repo.title, repo.language, cache=cache, refresh=refresh
                 )
                 for repo in head
             ]
         )
-        return [
-            replace(repo, dependencies=deps) if deps else repo
-            for repo, (deps, _manifest) in zip(head, enriched)
-        ]
+
+        if seed is not None and seed.readme:
+            readmes = await asyncio.gather(
+                *[
+                    fetch_readme(active_client, repo.title, cache=cache, refresh=refresh)
+                    for repo in head
+                ]
+            )
+            readme_scores = readme_similarities(seed.readme, list(readmes))
+        else:
+            readme_scores = [0.0] * len(head)
+
+        enriched: list[RepoResult] = []
+        for repo, item, readme_score in zip(head, evidence, readme_scores):
+            enriched.append(
+                replace(
+                    repo,
+                    dependencies=item.dependencies or repo.dependencies,
+                    readme_similarity=readme_score,
+                    file_tree_similarity=file_tree_similarity(
+                        seed, item.top_level_dirs, item.top_level_files
+                    )
+                    if seed is not None
+                    else 0.0,
+                )
+            )
+        return enriched
 
     if client is not None:
         head = await _run(client)

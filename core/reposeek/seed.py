@@ -80,7 +80,11 @@ async def scan_from_seed(
 
     if enrich:
         candidates = await enrich_results(
-            candidates, limit=MAX_ENRICHED_RESULTS, cache=cache, refresh=refresh
+            candidates,
+            limit=MAX_ENRICHED_RESULTS,
+            cache=cache,
+            refresh=refresh,
+            seed=fingerprint,
         )
 
     scored = score_results(candidates, profile)

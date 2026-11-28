@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 import core.reposeek.cache as cache_module
 from core.github.search_client import parse_item
 from core.reposeek import fingerprint as fingerprint_module
-from core.reposeek.cache import DEFAULT_TTL_SECONDS, RepoSeekCache
+from core.reposeek.cache import CACHE_VERSION, DEFAULT_TTL_SECONDS, RepoSeekCache
 from core.reposeek.clustering import cluster_results, normalize_repo_name
 from core.reposeek.fingerprint import (
     RepoFingerprint,
@@ -46,10 +46,15 @@ from core.reposeek.models import RepoResult
 from core.reposeek.repo_fetcher import (
     enrich_results,
     fetch_candidate_dependencies,
+    fetch_readme,
     fetch_repo_fingerprint,
 )
 from core.reposeek.router import router as reposeek_router
 from core.reposeek.scoring import score_results
+from core.reposeek.similarity import (
+    file_tree_similarity,
+    readme_similarities,
+)
 from core.reposeek.storage import RepoSeekStore
 from core.result import Err, Ok
 
@@ -69,6 +74,9 @@ def _make_result(
     fork: bool = False,
     topics: list[str] | None = None,
     score: float = 0.0,
+    readme_similarity: float = 0.0,
+    file_tree_similarity: float = 0.0,
+    license: str | None = None,
 ) -> RepoResult:
     return RepoResult(
         title=title,
@@ -81,6 +89,9 @@ def _make_result(
         archived=archived,
         fork=fork,
         topics=topics or [],
+        readme_similarity=readme_similarity,
+        file_tree_similarity=file_tree_similarity,
+        license=license,
     )
 
 
@@ -392,6 +403,7 @@ class TestFingerprint:
             "stargazers_count": 42,
             "archived": False,
             "pushed_at": "2026-01-01T00:00:00Z",
+            "license": {"spdx_id": "MIT"},
         }
         entries = [
             {"name": "pyproject.toml", "type": "file"},
@@ -418,6 +430,7 @@ class TestFingerprint:
         assert fp.has_ci is True
         assert fp.has_docker is True
         assert fp.topics == ["ai", "memory"]
+        assert fp.license == "MIT"
 
     def test_build_fingerprint_infers_language_from_breakdown(self):
         fp = build_fingerprint("o/r", {}, {"Go": 500, "Shell": 2})
@@ -572,9 +585,39 @@ class TestSeedScoring:
         )
 
         breakdown = scored[0].score_breakdown
-        assert set(breakdown) == {"language", "topics", "stars", "description", "dependency"}
+        assert set(breakdown) == {
+            "language",
+            "topics",
+            "stars",
+            "description",
+            "dependency",
+            "readme",
+            "file_tree",
+        }
         assert breakdown["dependency"] == 1.0
         assert breakdown["language"] == 1.0
+
+    def test_readme_and_shape_similarity_outrank_equal_stack(self):
+        profile = {
+            "tech_stack": ["Python"],
+            "description": "",
+            "patterns": [],
+            "topics": [],
+            "dependencies": ["fastapi"],
+        }
+        close = _make_result(
+            title="a/close",
+            dependencies=["fastapi"],
+            readme_similarity=0.9,
+            file_tree_similarity=0.8,
+        )
+        far = _make_result(title="b/far", dependencies=["fastapi"])
+
+        scored = score_results([far, close], profile)
+
+        assert scored[0].title == "a/close"
+        assert "readme:0.90" in scored[0].match_reasons
+        assert "shape:0.80" in scored[0].match_reasons
 
     def test_project_profile_without_deps_keeps_zero_dependency_signal(self):
         profile = {"tech_stack": ["Python"], "description": "", "patterns": []}
@@ -582,6 +625,8 @@ class TestSeedScoring:
         scored = score_results([_make_result(dependencies=["fastapi"])], profile)
 
         assert scored[0].score_breakdown["dependency"] == 0.0
+        assert scored[0].score_breakdown["readme"] == 0.0
+        assert scored[0].score_breakdown["file_tree"] == 0.0
         assert not any(reason.startswith("deps:") for reason in scored[0].match_reasons)
 
     def test_archived_and_fork_penalties_apply(self):
@@ -631,7 +676,90 @@ class TestSeedScoring:
 
 
 # ---------------------------------------------------------------------------
-#  5. Search item metadata
+#  5. Content similarity
+# ---------------------------------------------------------------------------
+
+
+class TestContentSimilarity:
+    def test_identical_readmes_score_one(self):
+        text = "A quantum ledger for distributed consensus"
+
+        assert readme_similarities(text, [text]) == [1.0]
+
+    def test_unrelated_readmes_score_lower(self):
+        seed = "A quantum-safe ledger for distributed consensus and audit trails."
+        related = "A quantum-safe ledger with distributed consensus and audit trails."
+        unrelated = "React chart components for dashboard analytics."
+
+        scores = readme_similarities(seed, [related, unrelated])
+
+        assert scores[0] > scores[1]
+        assert scores[1] < 0.2
+
+    def test_empty_seed_returns_zeros(self):
+        assert readme_similarities("", ["anything here"]) == [0.0]
+
+    def test_empty_candidate_scores_zero(self):
+        scores = readme_similarities(
+            "A ledger for consensus", ["", "A ledger for consensus"]
+        )
+
+        assert scores == [0.0, 1.0]
+
+    def test_boilerplate_does_not_dominate(self):
+        seed = "Install with pip. Usage: import ledger. A quantum ledger for consensus."
+        related = "Install with pip. Usage: import ledger. A quantum ledger for consensus."
+        unrelated = "Install with pip. Usage: import charts. React charts for dashboards."
+
+        scores = readme_similarities(seed, [related, unrelated])
+
+        assert scores[0] > 0.8
+        assert scores[1] < 0.2
+
+    def test_identical_shape_scores_one(self):
+        seed = _make_fingerprint(
+            top_level_dirs=["src", "tests", "docs", ".github"],
+            top_level_files=["pyproject.toml", "Dockerfile"],
+            has_tests=True,
+            has_ci=True,
+            has_docker=True,
+        )
+
+        score = file_tree_similarity(
+            seed,
+            ["src", "tests", "docs", ".github"],
+            ["pyproject.toml", "Dockerfile"],
+        )
+
+        assert score == 1.0
+
+    def test_disjoint_shape_scores_zero(self):
+        seed = _make_fingerprint(
+            top_level_dirs=["src"],
+            top_level_files=["pyproject.toml"],
+            has_tests=False,
+            has_ci=False,
+            has_docker=False,
+        )
+
+        assert file_tree_similarity(seed, ["app"], ["main.go"]) == 0.0
+
+    def test_subset_shape_uses_overlap_coefficient(self):
+        seed = _make_fingerprint(
+            top_level_dirs=["src", "tests", "docs"],
+            top_level_files=["pyproject.toml", "README.md"],
+            has_tests=False,
+            has_ci=False,
+            has_docker=False,
+        )
+
+        score = file_tree_similarity(seed, ["src"], ["pyproject.toml"])
+
+        assert score == 0.8
+
+
+# ---------------------------------------------------------------------------
+#  6. Search item metadata
 # ---------------------------------------------------------------------------
 
 
@@ -647,6 +775,7 @@ class TestParseItemMetadata:
             "archived": True,
             "fork": True,
             "pushed_at": "2026-01-01T00:00:00Z",
+            "license": {"spdx_id": "MIT", "key": "mit"},
         }
 
         result = parse_item(raw)
@@ -655,10 +784,11 @@ class TestParseItemMetadata:
         assert result.archived is True
         assert result.fork is True
         assert result.pushed_at == "2026-01-01T00:00:00Z"
+        assert result.license == "MIT"
 
 
 # ---------------------------------------------------------------------------
-#  6. Cache
+#  7. Cache
 # ---------------------------------------------------------------------------
 
 
@@ -706,6 +836,22 @@ class TestCache:
 
         assert cache.get("fingerprints", "o/r") is None
 
+    def test_old_cache_version_is_a_miss(self, cache, monkeypatch):
+        monkeypatch.setattr(cache_module.time, "time", lambda: 1000.0)
+        path = cache._file("fingerprints")
+        path.write_text(
+            json.dumps(
+                {
+                    "version": CACHE_VERSION - 1,
+                    "entries": {
+                        "o/r": {"fetched_at": 999.0, "value": {"repo": "o/r"}}
+                    },
+                }
+            )
+        )
+
+        assert cache.get("fingerprints", "o/r") is None
+
     def test_clear_one_kind(self, cache):
         cache.put("fingerprints", "o/r", {"repo": "o/r"})
         cache.put("dependencies", "o/r", {"dependencies": []})
@@ -717,7 +863,7 @@ class TestCache:
 
 
 # ---------------------------------------------------------------------------
-#  7. Clustering
+#  8. Clustering
 # ---------------------------------------------------------------------------
 
 
@@ -788,7 +934,7 @@ class TestClustering:
 
 
 # ---------------------------------------------------------------------------
-#  8. Fetcher (MockTransport, no network)
+#  9. Fetcher (MockTransport, no network)
 # ---------------------------------------------------------------------------
 
 
@@ -879,9 +1025,14 @@ class TestRepoFetcher:
 
     async def test_candidate_dependencies_cache_hit_skips_http(self, cache):
         cache.put(
-            "dependencies",
+            "candidate_evidence",
             "o/r",
-            {"dependencies": ["fastapi"], "manifest": "pyproject.toml"},
+            {
+                "dependencies": ["fastapi"],
+                "manifest": "pyproject.toml",
+                "top_level_dirs": ["src"],
+                "top_level_files": ["pyproject.toml"],
+            },
         )
         calls: list[httpx.URL] = []
         transport = httpx.MockTransport(
@@ -914,9 +1065,11 @@ class TestRepoFetcher:
             )
 
         assert deps == ["react"]
-        assert cache.get("dependencies", "o/r") == {
+        assert cache.get("candidate_evidence", "o/r") == {
             "dependencies": ["react"],
             "manifest": "package.json",
+            "top_level_dirs": [],
+            "top_level_files": ["package.json"],
         }
 
     async def test_candidate_without_manifest_caches_empty_result(self, cache):
@@ -930,9 +1083,11 @@ class TestRepoFetcher:
             )
 
         assert (deps, manifest) == ([], None)
-        assert cache.get("dependencies", "o/r") == {
+        assert cache.get("candidate_evidence", "o/r") == {
             "dependencies": [],
             "manifest": None,
+            "top_level_dirs": ["src"],
+            "top_level_files": [],
         }
 
     async def test_candidate_dependencies_prefers_language_manifest(self):
@@ -989,12 +1144,65 @@ class TestRepoFetcher:
         assert enriched[0].dependencies == ["react"]
         assert enriched[1].dependencies == []
 
+    async def test_enrich_results_attaches_readme_and_shape(self):
+        seed = _make_fingerprint(
+            readme="A quantum ledger for consensus and audit trails.",
+            top_level_dirs=["src", "tests", ".github"],
+            top_level_files=["pyproject.toml", "Dockerfile"],
+            has_tests=True,
+            has_ci=True,
+            has_docker=True,
+        )
+        candidate = _make_result(title="a/close", language="Python")
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            if path.endswith("/contents"):
+                return httpx.Response(
+                    200,
+                    json=[
+                        {"name": "src", "type": "dir"},
+                        {"name": "tests", "type": "dir"},
+                        {"name": ".github", "type": "dir"},
+                        {"name": "pyproject.toml", "type": "file"},
+                        {"name": "Dockerfile", "type": "file"},
+                    ],
+                )
+            if path.endswith("/contents/pyproject.toml"):
+                return httpx.Response(
+                    200, text='[project]\ndependencies = ["fastapi"]'
+                )
+            if path.endswith("/readme"):
+                return httpx.Response(
+                    200, text="A quantum ledger for consensus and audit trails."
+                )
+            return httpx.Response(404)
+
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            enriched = await enrich_results(
+                [candidate], client=client, seed=seed, cache=None
+            )
+
+        assert enriched[0].dependencies == ["fastapi"]
+        assert enriched[0].readme_similarity == 1.0
+        assert enriched[0].file_tree_similarity == 1.0
+
+    async def test_fetch_readme_caches_missing(self, cache):
+        transport = httpx.MockTransport(lambda request: httpx.Response(404))
+
+        async with httpx.AsyncClient(transport=transport) as client:
+            text = await fetch_readme(client, "o/r", cache=cache)
+
+        assert text == ""
+        assert cache.get("readmes", "o/r") == ""
+
     async def test_enrich_results_empty_input(self):
         assert await enrich_results([]) == []
 
 
 # ---------------------------------------------------------------------------
-#  9. Seed endpoint
+#  10. Seed endpoint
 # ---------------------------------------------------------------------------
 
 
@@ -1140,7 +1348,7 @@ class TestSeedEndpoint:
         fp = _make_fingerprint(dependencies=["fastapi", "httpx"])
         results = [_make_result(title="a/repo"), _make_result(title="b/repo")]
 
-        async def _enrich(candidates, limit, cache=None, refresh=False):
+        async def _enrich(candidates, limit, cache=None, refresh=False, seed=None):
             return [replace(r, dependencies=["fastapi", "httpx"]) for r in candidates]
 
         with (

@@ -4,9 +4,9 @@ Two weight sets, chosen by available evidence:
 
 * project scans (memory profile, no dependency data) keep the original
   0.3 language / 0.3 topic / 0.2 stars / 0.2 description blend;
-* seed scans (fingerprint profile with dependencies) add a dependency-overlap
-  signal, because "uses the same stack" is stronger evidence than "mentions
-  the same words".
+* seed scans (fingerprint profile with dependencies) add dependency overlap,
+  README TF-IDF, and file-tree shape signals, because "uses the same stack
+  and describes the same thing" is stronger evidence than keyword overlap.
 
 Every result carries the raw per-signal scores that produced its number, so
 the UI can explain a match instead of showing one opaque value.
@@ -29,11 +29,13 @@ _PROJECT_WEIGHTS = {
     "description": 0.2,
 }
 _SEED_WEIGHTS = {
-    "language": 0.25,
-    "topics": 0.2,
-    "stars": 0.15,
-    "description": 0.15,
+    "language": 0.20,
+    "topics": 0.12,
+    "stars": 0.08,
+    "description": 0.10,
     "dependency": 0.25,
+    "readme": 0.15,
+    "file_tree": 0.10,
 }
 
 _ARCHIVED_PENALTY = 0.5
@@ -142,6 +144,8 @@ def score_results(results: list[RepoResult], profile: dict) -> list[RepoResult]:
             "stars": star_s,
             "description": desc_s,
             "dependency": dep_s,
+            "readme": r.readme_similarity,
+            "file_tree": r.file_tree_similarity,
         }
         base_score = sum(weights[name] * signals[name] for name in weights)
 
@@ -155,6 +159,10 @@ def score_results(results: list[RepoResult], profile: dict) -> list[RepoResult]:
             reasons.append("description_match")
         if dep_s > 0 and seed_deps:
             reasons.append(f"deps:{shared_deps}/{seed_dep_count}")
+        if r.readme_similarity > 0.15:
+            reasons.append(f"readme:{r.readme_similarity:.2f}")
+        if r.file_tree_similarity > 0.15:
+            reasons.append(f"shape:{r.file_tree_similarity:.2f}")
         if r.archived:
             penalty *= _ARCHIVED_PENALTY
             reasons.append("archived_penalty")
