@@ -2744,6 +2744,10 @@ void main() {
                     <label for="rs-seed-url" class="text-xs text-outline uppercase font-mono block mb-1">Seed repository</label>
                     <input id="rs-seed-url" type="text" placeholder="https://github.com/owner/repo" class="w-full bg-surface border border-glass-border rounded px-3 py-2 text-sm font-mono" />
                 </div>
+                <label class="flex items-center gap-2 text-xs text-outline font-mono shrink-0 pb-2 sm:pb-0">
+                    <input id="rs-seed-refresh" type="checkbox" class="accent-current">
+                    Refresh cache
+                </label>
                 <button id="rs-seed-btn" class="px-4 py-2 rounded-lg bg-accent-sky/20 text-accent-sky font-mono text-sm hover:bg-accent-sky/30 transition-all cursor-pointer flex items-center justify-center gap-2 shrink-0">
                     <span id="rs-seed-spinner" class="hidden">
                         <svg class="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">

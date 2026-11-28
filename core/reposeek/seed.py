@@ -12,6 +12,8 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
+from core.reposeek.cache import RepoSeekCache
+from core.reposeek.clustering import cluster_results
 from core.reposeek.fingerprint import (
     build_seed_queries,
     fingerprint_summary,
@@ -41,18 +43,22 @@ async def scan_from_seed(
     project: str,
     repo_url: str,
     enrich: bool = True,
+    refresh: bool = False,
+    cache: RepoSeekCache | None = None,
 ) -> Result[dict, Err]:
     """Find repositories similar to *repo_url* and persist the batch.
 
-    Returns Ok(payload) with batch_id, seed summary, and scored repos, or
-    Err with codes the router maps to HTTP statuses.
+    Returns Ok(payload) with batch_id, seed summary, cache stats, and scored
+    repos, or Err with codes the router maps to HTTP statuses.
     """
     parsed = parse_repo_url(repo_url)
     if isinstance(parsed, Err):
         return parsed
     repo = parsed.value
 
-    fingerprint_r = await fetch_repo_fingerprint(repo)
+    cache = cache or RepoSeekCache()
+
+    fingerprint_r = await fetch_repo_fingerprint(repo, cache=cache, refresh=refresh)
     if isinstance(fingerprint_r, Err):
         return fingerprint_r
     fingerprint = fingerprint_r.value
@@ -73,14 +79,19 @@ async def scan_from_seed(
     ]
 
     if enrich:
-        candidates = await enrich_results(candidates, limit=MAX_ENRICHED_RESULTS)
+        candidates = await enrich_results(
+            candidates, limit=MAX_ENRICHED_RESULTS, cache=cache, refresh=refresh
+        )
 
     scored = score_results(candidates, profile)
-    filtered = [
-        result for result in scored if _canonical_url(result.url) not in blocked
-    ][:MAX_BATCH_RESULTS]
+    filtered = cluster_results(
+        [
+            result for result in scored if _canonical_url(result.url) not in blocked
+        ][:MAX_BATCH_RESULTS]
+    )
 
     seed_summary = fingerprint_summary(fingerprint)
+    cache_stats = cache.stats()
     batch = {
         "id": store.new_batch_id(),
         "created_at": _now_iso(),
@@ -88,6 +99,7 @@ async def scan_from_seed(
         "parent_batch_id": None,
         "source_item": None,
         "seed": seed_summary,
+        "cache": cache_stats,
         "query": {"mode": "seed", "repo": repo, "queries": queries},
         "results": [result.to_dict() for result in filtered],
         "item_scans_used": 0,
@@ -99,6 +111,7 @@ async def scan_from_seed(
             "batch_id": batch["id"],
             "depth": 0,
             "seed": seed_summary,
+            "cache": cache_stats,
             "repos": batch["results"],
         }
     )

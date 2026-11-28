@@ -16,6 +16,7 @@ from urllib.parse import quote
 import httpx
 
 from core.github.search_client import DEFAULT_TIMEOUT, auth_headers, get_token
+from core.reposeek.cache import RepoSeekCache
 from core.reposeek.fingerprint import (
     MANIFEST_PARSERS,
     RepoFingerprint,
@@ -88,18 +89,34 @@ async def _get_text(
 
 
 async def fetch_repo_fingerprint(
-    repo: str, client: httpx.AsyncClient | None = None
+    repo: str,
+    client: httpx.AsyncClient | None = None,
+    cache: RepoSeekCache | None = None,
+    refresh: bool = False,
 ) -> Result[RepoFingerprint, Err]:
     """Fetch metadata, README, languages, file tree, and manifests for *repo*.
 
     Metadata is required; every other read is best-effort, because a repo
-    without a README or manifest is still a valid seed.
+    without a README or manifest is still a valid seed. Fresh fingerprints
+    are cached for the cache's TTL; *refresh* bypasses the read.
     """
-    if client is not None:
-        return await _build_fingerprint(client, repo)
+    if cache is not None and not refresh:
+        cached = cache.get("fingerprints", repo)
+        if isinstance(cached, dict):
+            try:
+                return Ok(value=RepoFingerprint.from_dict(cached))
+            except TypeError:
+                logger.warning("Ignoring malformed cached fingerprint for %s", repo)
 
-    async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT) as own_client:
-        return await _build_fingerprint(own_client, repo)
+    if client is not None:
+        result = await _build_fingerprint(client, repo)
+    else:
+        async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT) as own_client:
+            result = await _build_fingerprint(own_client, repo)
+
+    if cache is not None and isinstance(result, Ok):
+        cache.put("fingerprints", repo, result.value.to_dict())
+    return result
 
 
 async def _build_fingerprint(
@@ -156,15 +173,24 @@ async def _build_fingerprint(
 
 
 async def fetch_candidate_dependencies(
-    client: httpx.AsyncClient, repo: str, language: str | None
+    client: httpx.AsyncClient,
+    repo: str,
+    language: str | None,
+    cache: RepoSeekCache | None = None,
+    refresh: bool = False,
 ) -> tuple[list[str], str | None]:
     """Best-effort dependency list for one candidate.
 
     Reads the repo root once to learn which manifest exists, then fetches a
     single manifest in language-priority order. Failures return an empty
     list rather than aborting the scan -- the candidate still ranks on the
-    other signals.
+    other signals. Successful lookups (including "no manifest") are cached.
     """
+    if cache is not None and not refresh:
+        cached = cache.get("dependencies", repo)
+        if isinstance(cached, dict) and isinstance(cached.get("dependencies"), list):
+            return [str(dep) for dep in cached["dependencies"]], cached.get("manifest")
+
     contents_r = await _get_json(client, f"/repos/{repo}/contents")
     if isinstance(contents_r, Err) or not isinstance(contents_r.value, list):
         return [], None
@@ -175,6 +201,8 @@ async def fetch_candidate_dependencies(
         if entry.get("type") == "file" and entry.get("name") in MANIFEST_PARSERS
     }
     if not files:
+        if cache is not None:
+            cache.put("dependencies", repo, {"dependencies": [], "manifest": None})
         return [], None
 
     ordered = [name for name in manifest_candidates(language) if name in files]
@@ -189,13 +217,22 @@ async def fetch_candidate_dependencies(
     )
     if isinstance(text_r, Err):
         return [], None
-    return sorted(parse_manifest(filename, text_r.value)), filename
+    dependencies = sorted(parse_manifest(filename, text_r.value))
+    if cache is not None:
+        cache.put(
+            "dependencies",
+            repo,
+            {"dependencies": dependencies, "manifest": filename},
+        )
+    return dependencies, filename
 
 
 async def enrich_results(
     results: list[RepoResult],
     limit: int = MAX_ENRICHED_RESULTS,
     client: httpx.AsyncClient | None = None,
+    cache: RepoSeekCache | None = None,
+    refresh: bool = False,
 ) -> list[RepoResult]:
     """Attach dependency lists to the first *limit* results, concurrently."""
     if not results or limit <= 0:
@@ -207,7 +244,9 @@ async def enrich_results(
     async def _run(active_client: httpx.AsyncClient) -> list[RepoResult]:
         enriched = await asyncio.gather(
             *[
-                fetch_candidate_dependencies(active_client, repo.title, repo.language)
+                fetch_candidate_dependencies(
+                    active_client, repo.title, repo.language, cache=cache, refresh=refresh
+                )
                 for repo in head
             ]
         )

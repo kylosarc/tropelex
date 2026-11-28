@@ -63,7 +63,7 @@
   }
 
   /** Render the seed fingerprint summary above the results, if this batch has one. */
-  function renderSeedSummary(seed) {
+  function renderSeedSummary(seed, cacheStats) {
     const el = document.getElementById('rs-seed-summary');
     if (!el) return;
     if (!seed || !seed.repo) {
@@ -92,6 +92,9 @@
       if (seed[key]) {
         chips.push(`<span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-accent-lime/10 text-accent-lime border border-accent-lime/20 font-mono text-xs">${label}</span>`);
       }
+    }
+    if (cacheStats && (cacheStats.hits || cacheStats.misses)) {
+      chips.push(`<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-raised/60 text-outline border border-glass-border font-mono text-xs" title="GitHub lookups served from / missing the 24h cache">cache ${cacheStats.hits || 0} hit${cacheStats.hits === 1 ? '' : 's'} / ${cacheStats.misses || 0} miss${cacheStats.misses === 1 ? '' : 'es'}</span>`);
     }
 
     el.classList.remove('hidden');
@@ -132,7 +135,7 @@
 
     const repos = batch.repos || [];
     if (exportControls) exportControls.classList.remove('hidden');
-    renderSeedSummary(batch.seed);
+    renderSeedSummary(batch.seed, batch.cache);
 
     if (!Array.isArray(repos) || repos.length === 0) {
       wrapper.classList.add('hidden');
@@ -168,6 +171,15 @@
       const breakdownHtml = hasBreakdown
         ? `<div class="flex flex-wrap gap-1 mt-1.5">${renderBreakdown(repo)}</div>`
         : '';
+      const clusterChips = [];
+      if (repo.duplicate_of) {
+        clusterChips.push(`<span class="inline-block bg-amber-400/10 text-amber-300 border border-amber-400/20 px-2 py-0.5 rounded font-code-sm text-code-sm">duplicate of ${escapeHtml(repo.duplicate_of)}</span>`);
+      } else if (repo.cluster_size > 1) {
+        clusterChips.push(`<span class="inline-block bg-amber-400/10 text-amber-300 border border-amber-400/20 px-2 py-0.5 rounded font-code-sm text-code-sm">+${repo.cluster_size - 1} similar</span>`);
+      }
+      const clusterHtml = clusterChips.length
+        ? `<div class="flex flex-wrap gap-1 mt-1.5">${clusterChips.join(' ')}</div>`
+        : '';
       const description = repo.description || '';
 
       return `<tr class="border-b border-glass-border hover:bg-surface-container/30 transition-colors" data-url="${safeUrl}">
@@ -181,6 +193,7 @@
         <td class="py-3 px-3 md:px-4">
           <div class="flex flex-wrap gap-1">${reasonsHtml}</div>
           ${breakdownHtml}
+          ${clusterHtml}
         </td>
         <td class="py-3 px-3 md:px-4">
           <div class="flex items-center gap-1.5 flex-wrap">
@@ -323,7 +336,11 @@
       const res = await fetch(SEED_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project, repo_url: repoUrl }),
+        body: JSON.stringify({
+          project,
+          repo_url: repoUrl,
+          refresh: !!document.getElementById('rs-seed-refresh')?.checked,
+        }),
       });
 
       if (!res.ok) {
@@ -551,7 +568,13 @@
       lines.push('_No results._');
     }
     repos.forEach((r) => {
-      lines.push(`- [${r.title}](${r.url}) — ${r.language || 'unknown'}, ${r.stars || 0} stars, score ${(r.similarity_score ?? 0).toFixed(2)}`);
+      let clusterNote = '';
+      if (r.duplicate_of) {
+        clusterNote = ` — duplicate of ${r.duplicate_of}`;
+      } else if (r.cluster_size > 1) {
+        clusterNote = ` — +${r.cluster_size - 1} similar`;
+      }
+      lines.push(`- [${r.title}](${r.url}) — ${r.language || 'unknown'}, ${r.stars || 0} stars, score ${(r.similarity_score ?? 0).toFixed(2)}${clusterNote}`);
     });
     copyToClipboard(lines.join('\n'), 'Copied batch as Markdown');
   }

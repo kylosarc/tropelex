@@ -12,6 +12,7 @@ access lives in core/reposeek/repo_fetcher.py.
 
 from __future__ import annotations
 
+import configparser
 import json
 import math
 import re
@@ -40,7 +41,7 @@ MANIFEST_PARSERS: dict[str, Callable[[str], set[str]]] = {}
 
 # Language -> manifests worth trying first, most canonical first.
 _LANGUAGE_MANIFESTS: dict[str, tuple[str, ...]] = {
-    "python": ("pyproject.toml", "requirements.txt"),
+    "python": ("pyproject.toml", "setup.cfg", "setup.py", "requirements.txt"),
     "javascript": ("package.json",),
     "typescript": ("package.json",),
     "go": ("go.mod",),
@@ -52,6 +53,8 @@ _LANGUAGE_MANIFESTS: dict[str, tuple[str, ...]] = {
 
 _DEPENDENCY_FILE_NAMES = (
     "pyproject.toml",
+    "setup.cfg",
+    "setup.py",
     "requirements.txt",
     "package.json",
     "go.mod",
@@ -111,6 +114,11 @@ class RepoFingerprint:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> RepoFingerprint:
+        """Deserialize a cached fingerprint, ignoring unknown keys."""
+        return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
 
 
 def parse_repo_url(value: str) -> Result[str, Err]:
@@ -201,6 +209,22 @@ def _add_all(target: set[str], values: list[str]) -> None:
             target.add(name)
 
 
+def _quoted_values(block: str) -> list[str]:
+    """Pull double- and single-quoted strings out of a Python/TOML literal."""
+    return re.findall(r'"([^"]+)"', block) + re.findall(r"'([^']+)'", block)
+
+
+def _split_cfg_value(value: str) -> list[str]:
+    """Split setup.cfg newline/comma lists without keeping version fragments."""
+    parts: list[str] = []
+    for line in value.splitlines():
+        for part in line.split(","):
+            cleaned = part.strip()
+            if cleaned:
+                parts.append(cleaned)
+    return parts
+
+
 def parse_requirements_txt(text: str) -> set[str]:
     """Extract package names from a pip requirements file."""
     deps: set[str] = set()
@@ -247,20 +271,17 @@ def _pyproject_via_regex(text: str) -> set[str]:
     """Best-effort fallback for Python 3.10 without tomli installed."""
     deps: set[str] = set()
 
-    def _quoted(block: str) -> list[str]:
-        return re.findall(r'"([^"]+)"', block) + re.findall(r"'([^']+)'", block)
-
     for block in re.findall(
         r"^\s*dependencies\s*=\s*\[(.*?)\]", text, re.DOTALL | re.MULTILINE
     ):
-        _add_all(deps, _quoted(block))
+        _add_all(deps, _quoted_values(block))
 
     for section in re.findall(
         r"^\s*\[(?:project\.optional-dependencies|dependency-groups)\](.*?)(?=^\s*\[|\Z)",
         text,
         re.DOTALL | re.MULTILINE,
     ):
-        _add_all(deps, _quoted(section))
+        _add_all(deps, _quoted_values(section))
 
     poetry = re.search(
         r"^\s*\[tool\.poetry\.(?:dev-)?dependencies\](.*?)(?=^\s*\[|\Z)",
@@ -280,6 +301,84 @@ def parse_pyproject_toml(text: str) -> set[str]:
     """Extract dependencies from PEP 621 and Poetry pyproject.toml files."""
     parsed = _pyproject_via_toml(text)
     return parsed if parsed is not None else _pyproject_via_regex(text)
+
+
+def parse_setup_py(text: str) -> set[str]:
+    """Extract dependencies from setup.py's install_requires/extras_require.
+
+    setup.py is executable code, not data, so this is deliberately a
+    best-effort literal scan: it handles the common list/tuple forms and
+    ignores dynamic expressions it cannot evaluate.
+    """
+    deps: set[str] = set()
+
+    for pattern in (
+        r"install_requires\s*=\s*\[(.*?)\]",
+        r"(?:tests_require|setup_requires)\s*=\s*\[(.*?)\]",
+    ):
+        for block in re.findall(pattern, text, re.DOTALL):
+            _add_all(deps, _quoted_values(block))
+
+    extras = re.search(r"extras_require\s*=\s*\{(.*?)\}", text, re.DOTALL)
+    if extras:
+        for block in re.findall(r":\s*[\[(](.*?)[\])]", extras.group(1), re.DOTALL):
+            _add_all(deps, _quoted_values(block))
+    return deps
+
+
+def _setup_cfg_via_regex(text: str) -> set[str]:
+    """Fallback for setup.cfg files configparser cannot read."""
+    deps: set[str] = set()
+    options = re.search(
+        r"^\s*\[options\](.*?)(?=^\s*\[|\Z)", text, re.MULTILINE | re.DOTALL
+    )
+    if options:
+        for key in ("install_requires", "setup_requires", "tests_require"):
+            match = re.search(
+                rf"^\s*{key}\s*=\s*(.*?)(?=^\s*[A-Za-z0-9_.-]+\s*=|^\s*\[|\Z)",
+                options.group(1),
+                re.MULTILINE | re.DOTALL,
+            )
+            if match:
+                _add_all(deps, _split_cfg_value(match.group(1)))
+
+    extras = re.search(
+        r"^\s*\[options\.extras_require\](.*?)(?=^\s*\[|\Z)",
+        text,
+        re.MULTILINE | re.DOTALL,
+    )
+    if extras:
+        current: list[str] = []
+        for line in extras.group(1).splitlines():
+            if "=" in line:
+                if current:
+                    _add_all(deps, _split_cfg_value("\n".join(current)))
+                current = [line.split("=", 1)[1]]
+            elif line.strip():
+                current.append(line)
+        if current:
+            _add_all(deps, _split_cfg_value("\n".join(current)))
+    return deps
+
+
+def parse_setup_cfg(text: str) -> set[str]:
+    """Extract dependencies from setup.cfg [options] and extras sections."""
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read_string(text)
+    except configparser.Error:
+        return _setup_cfg_via_regex(text)
+
+    deps: set[str] = set()
+    if parser.has_section("options"):
+        for key in ("install_requires", "setup_requires", "tests_require"):
+            if parser.has_option("options", key):
+                _add_all(deps, _split_cfg_value(parser.get("options", key)))
+
+    if parser.has_section("options.extras_require"):
+        for _, value in parser.items("options.extras_require"):
+            _add_all(deps, _split_cfg_value(value))
+    return deps
 
 
 def parse_package_json(text: str) -> set[str]:
@@ -399,6 +498,8 @@ MANIFEST_PARSERS.update(
     {
         "requirements.txt": parse_requirements_txt,
         "pyproject.toml": parse_pyproject_toml,
+        "setup.cfg": parse_setup_cfg,
+        "setup.py": parse_setup_py,
         "package.json": parse_package_json,
         "go.mod": parse_go_mod,
         "Cargo.toml": parse_cargo_toml,

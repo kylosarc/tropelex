@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
+from core.reposeek.clustering import cluster_results
 from core.reposeek.github_client import search_github
 from core.reposeek.models import RepoResult, SeekQuery
 from core.reposeek.scoring import score_results
@@ -49,6 +50,7 @@ class SeedRequest(BaseModel):
     project: str
     repo_url: str = Field(..., max_length=300)
     enrich: bool = True
+    refresh: bool = False
 
 
 def _validate_project(name: str) -> str:
@@ -165,7 +167,9 @@ async def _do_scan(project: str) -> dict:
     # in child batches.
     store = RepoSeekStore()
     excluded = store.excluded_urls(project)
-    filtered = [r for r in scored if r.url not in excluded][:_MAX_BATCH_RESULTS]
+    filtered = cluster_results(
+        [r for r in scored if r.url not in excluded][:_MAX_BATCH_RESULTS]
+    )
 
     batch = {
         "id": store.new_batch_id(),
@@ -225,7 +229,9 @@ async def seed_scan(body: SeedRequest):
     overlap. Persists a depth-0 batch carrying the seed summary.
     """
     project = _validate_project(body.project)
-    result = await scan_from_seed(project, body.repo_url, enrich=body.enrich)
+    result = await scan_from_seed(
+        project, body.repo_url, enrich=body.enrich, refresh=body.refresh
+    )
     if isinstance(result, Err):
         status = _SEED_STATUS_BY_CODE.get(result.code, 500)
         headers = {"Retry-After": "60"} if result.code == "RATE_LIMITED" else None
@@ -301,7 +307,9 @@ async def scan_item(project: str, batch_id: str, body: ItemScanRequest):
     excluded = store.excluded_urls(project)
     parent_urls = {r.get("url") for r in batch.get("results", [])}
     blocked = excluded | parent_urls
-    filtered = [r for r in scored if r.url not in blocked][:_MAX_BATCH_RESULTS]
+    filtered = cluster_results(
+        [r for r in scored if r.url not in blocked][:_MAX_BATCH_RESULTS]
+    )
 
     store.bump_item_scans_used(project, batch_id)
 
@@ -490,10 +498,16 @@ async def export_batches(
         if not results:
             lines.append("_No results._")
         for r in results:
+            if r.get("duplicate_of"):
+                cluster_note = f" — duplicate of {r['duplicate_of']}"
+            elif r.get("cluster_size", 1) > 1:
+                cluster_note = f" — +{r['cluster_size'] - 1} similar"
+            else:
+                cluster_note = ""
             lines.append(
                 f"- [{r.get('title')}]({r.get('url')}) — "
                 f"{r.get('language') or 'unknown'}, {r.get('stars', 0)} stars, "
-                f"score {r.get('similarity_score', 0):.2f}"
+                f"score {r.get('similarity_score', 0):.2f}{cluster_note}"
             )
         lines.append("")
 

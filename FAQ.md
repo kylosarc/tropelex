@@ -953,7 +953,7 @@ curl -X POST http://localhost:8766/api/reposeek/seed \
   -d '{"project":"my-project","repo_url":"https://github.com/owner/repo"}'
 ```
 
-Manifests parsed: `pyproject.toml`, `requirements.txt`, `package.json`, `go.mod`, `Cargo.toml`, `Gemfile`, `pom.xml`. Ubiquitous dev tooling (`pytest`, `ruff`, `eslint`, `@types/*`, …) stays in the fingerprint but is excluded from the overlap score so it can't drown out runtime dependencies. Set `GITHUB_TOKEN` or `GH_TOKEN` to raise GitHub's unauthenticated 60 requests/hour limit before running a seed scan with enrichment.
+Manifests parsed: `pyproject.toml`, `setup.cfg`, `setup.py`, `requirements.txt`, `package.json`, `go.mod`, `Cargo.toml`, `Gemfile`, `pom.xml`. Ubiquitous dev tooling (`pytest`, `ruff`, `eslint`, `@types/*`, …) stays in the fingerprint but is excluded from the overlap score so it can't drown out runtime dependencies. Fingerprints and candidate dependency lists are cached for 24 hours under `memory/reposeek/cache/`; add `"refresh": true` to the request body to bypass the cache. Near-duplicate results are annotated with `duplicate_of`/`cluster_size` rather than silently dropped. Set `GITHUB_TOKEN` or `GH_TOKEN` to raise GitHub's unauthenticated 60 requests/hour limit before running a seed scan with enrichment.
 </details>
 
 ---

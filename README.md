@@ -428,7 +428,9 @@ Configure sources for the multi-source scan in Settings → Deep Research Source
 #### Repo Seek
 Finds GitHub repositories similar to the current project, scored on tech-stack/language match, description overlap, and star count, not GitHub's own literal keyword search.
 
-**Seed scan:** paste any GitHub repo URL (`https://github.com/owner/repo`, `owner/repo`, or an SSH remote) to search from that repo instead of your project profile. Repo Seek builds a fingerprint from its languages, topics, README, dependency manifests (`pyproject.toml`, `requirements.txt`, `package.json`, `go.mod`, `Cargo.toml`, `Gemfile`, `pom.xml`), and top-level file-tree shape, then runs several narrow GitHub queries (description, topics, dependencies mentioned in READMEs). The top candidates get their own dependency manifests fetched, so ranking can prefer a repo that shares your stack over a more popular repo that merely shares keywords. Ubiquitous dev tooling (`pytest`, `ruff`, `eslint`, `@types/*`, …) is kept in the fingerprint but excluded from the overlap score so it can't drown out runtime dependencies. Each result carries a `score_breakdown` with the raw language/topics/stars/description/dependency signals, plus archived/fork/curated-list penalties.
+**Seed scan:** paste any GitHub repo URL (`https://github.com/owner/repo`, `owner/repo`, or an SSH remote) to search from that repo instead of your project profile. Repo Seek builds a fingerprint from its languages, topics, README, dependency manifests (`pyproject.toml`, `setup.cfg`, `setup.py`, `requirements.txt`, `package.json`, `go.mod`, `Cargo.toml`, `Gemfile`, `pom.xml`), and top-level file-tree shape, then runs several narrow GitHub queries (description, topics, dependencies mentioned in READMEs). The top candidates get their own dependency manifests fetched, so ranking can prefer a repo that shares your stack over a more popular repo that merely shares keywords. Ubiquitous dev tooling (`pytest`, `ruff`, `eslint`, `@types/*`, …) is kept in the fingerprint but excluded from the overlap score so it can't drown out runtime dependencies. Each result carries a `score_breakdown` with the raw language/topics/stars/description/dependency signals, plus archived/fork/curated-list penalties.
+
+Fingerprints and candidate dependency lists are cached for 24 hours under `memory/reposeek/cache/`; send `"refresh": true` to bypass. Near-duplicate results (`owner/foo` vs `owner/foo-fork`, or reordered-name copies with matching descriptions) are annotated with `duplicate_of`/`cluster_size` instead of being silently dropped.
 
 Each result has three actions:
 
@@ -610,7 +612,7 @@ The server exposes a REST API at `http://localhost:8766/api/`:
 | Method | Endpoint | Description |
 |---|---|---|
 | GET | `/api/reposeek/scan?project=` | Scan for repos similar to a project's own profile; persists a new depth-0 batch |
-| POST | `/api/reposeek/seed` | Scan from a seed repo URL — fingerprint (languages/topics/README/manifests/file tree), dependency enrichment, explainable scoring; persists a new depth-0 batch |
+| POST | `/api/reposeek/seed` | Scan from a seed repo URL — fingerprint (languages/topics/README/manifests/file tree), dependency enrichment, explainable scoring, duplicate clustering; persists a new depth-0 batch. `enrich` defaults true; `refresh` bypasses the 24h cache |
 | POST | `/api/reposeek/{project}/batches/{batch_id}/items/scan` | "Scan Item" —> profile one result as its own project, search from it, persist a child batch |
 | POST | `/api/reposeek/{project}/exclude` | Permanently exclude a repo from future scans |
 | DELETE | `/api/reposeek/{project}/exclude?url=` | Undo an exclude |
@@ -1041,6 +1043,8 @@ Tropelex/
 │   │   ├── github_client.py # Parallel, deduplicated GitHub Search API client
 │   │   ├── fingerprint.py   # Repo fingerprint: URL parsing, manifest parsers, overlap
 │   │   ├── repo_fetcher.py  # GitHub IO for fingerprints + candidate enrichment
+│   │   ├── cache.py         # 24h TTL cache for fingerprints + candidate dependencies
+│   │   ├── clustering.py    # Near-duplicate annotation (duplicate_of/cluster_size)
 │   │   ├── seed.py          # Seed scan pipeline (fingerprint → search → score → batch)
 │   │   ├── scoring.py       # Explainable similarity scoring (language/topic/stars/description/dependency)
 │   │   ├── storage.py       # Batch + exclude-list persistence, one file per project

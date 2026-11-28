@@ -22,7 +22,11 @@ class RepoResult:
         fork: Whether the repository is a fork.
         pushed_at: ISO timestamp of the last push, when known.
         dependencies: Normalized dependency names, populated by enrichment.
-        score_breakdown: Per-signal contribution to similarity_score.
+        score_breakdown: Per-signal relevance (raw 0-1, before weighting).
+        cluster_id: Representative repo title when this result is in a
+            near-duplicate group, otherwise None.
+        cluster_size: Number of repos in the group (1 when unique).
+        duplicate_of: Representative title when this result is a duplicate.
     """
 
     title: str
@@ -38,6 +42,9 @@ class RepoResult:
     pushed_at: str | None = None
     dependencies: list[str] = field(default_factory=list)
     score_breakdown: dict[str, float] = field(default_factory=dict)
+    cluster_id: str | None = None
+    cluster_size: int = 1
+    duplicate_of: str | None = None
 
     def to_dict(self) -> dict:
         """Serialize to a plain dict (safe for JSON, no circular refs)."""

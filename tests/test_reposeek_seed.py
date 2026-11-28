@@ -6,6 +6,7 @@ pipeline's external calls. No real API requests.
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 
@@ -14,15 +15,20 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import core.reposeek.cache as cache_module
 from core.github.search_client import parse_item
 from core.reposeek import fingerprint as fingerprint_module
+from core.reposeek.cache import DEFAULT_TTL_SECONDS, RepoSeekCache
+from core.reposeek.clustering import cluster_results, normalize_repo_name
 from core.reposeek.fingerprint import (
     RepoFingerprint,
+    _setup_cfg_via_regex,
     build_fingerprint,
     build_seed_queries,
     dependency_similarity,
     fingerprint_summary,
     fingerprint_to_profile,
+    manifest_candidates,
     normalize_dependency,
     parse_cargo_toml,
     parse_gemfile,
@@ -33,6 +39,8 @@ from core.reposeek.fingerprint import (
     parse_pyproject_toml,
     parse_repo_url,
     parse_requirements_txt,
+    parse_setup_cfg,
+    parse_setup_py,
 )
 from core.reposeek.models import RepoResult
 from core.reposeek.repo_fetcher import (
@@ -60,6 +68,7 @@ def _make_result(
     archived: bool = False,
     fork: bool = False,
     topics: list[str] | None = None,
+    score: float = 0.0,
 ) -> RepoResult:
     return RepoResult(
         title=title,
@@ -67,7 +76,7 @@ def _make_result(
         description=description,
         language=language,
         stars=stars,
-        similarity_score=0.0,
+        similarity_score=score,
         dependencies=dependencies or [],
         archived=archived,
         fork=fork,
@@ -101,12 +110,18 @@ def store(tmp_path):
     return RepoSeekStore(str(tmp_path))
 
 
+@pytest.fixture
+def cache(tmp_path):
+    return RepoSeekCache(str(tmp_path))
+
+
 @pytest.fixture(autouse=True)
-def _isolated_store(store):
-    """Keep both the seed pipeline and router writes inside tmp_path."""
+def _isolated_store(store, cache):
+    """Keep seed/router writes and the RepoSeek cache inside tmp_path."""
     with (
         patch("core.reposeek.seed.RepoSeekStore", return_value=store),
         patch("core.reposeek.router.RepoSeekStore", return_value=store),
+        patch("core.reposeek.seed.RepoSeekCache", return_value=cache),
     ):
         yield
 
@@ -279,6 +294,75 @@ class TestManifestParsing:
         assert parse_manifest("package.json", '{"dependencies": {"react": "1"}}') == {"react"}
         assert parse_manifest("unknown.lock", '{"dependencies": {"react": "1"}}') == set()
 
+    def test_setup_py_reads_requires_lists_and_extras(self):
+        text = """
+        from setuptools import setup
+
+        setup(
+            install_requires=["requests>=2", "click"],
+            extras_require={"dev": ["pytest", "ruff"], "docs": ("mkdocs",)},
+            tests_require=["pytest-mock"],
+            setup_requires=["setuptools"],
+        )
+        """
+
+        deps = parse_setup_py(text)
+
+        assert deps == {
+            "requests",
+            "click",
+            "pytest",
+            "ruff",
+            "mkdocs",
+            "pytest-mock",
+            "setuptools",
+        }
+
+    def test_setup_cfg_reads_options_and_extras(self):
+        text = """
+        [metadata]
+        name = example
+
+        [options]
+        install_requires =
+            requests>=2
+            click
+        setup_requires =
+            setuptools
+        tests_require =
+            pytest
+
+        [options.extras_require]
+        dev =
+            ruff
+            mypy
+        """
+
+        deps = parse_setup_cfg(text)
+
+        assert deps == {"requests", "click", "setuptools", "pytest", "ruff", "mypy"}
+
+    def test_setup_cfg_regex_fallback(self):
+        text = """
+        [options]
+        install_requires =
+            requests>=2
+            click
+        tests_require = pytest
+        """
+
+        assert _setup_cfg_via_regex(text) == {"requests", "click", "pytest"}
+
+    def test_manifest_candidates_prioritizes_modern_python(self):
+        candidates = manifest_candidates("Python")
+
+        assert candidates[:4] == (
+            "pyproject.toml",
+            "setup.cfg",
+            "setup.py",
+            "requirements.txt",
+        )
+
     @pytest.mark.parametrize(
         ("raw", "expected"),
         [
@@ -339,6 +423,21 @@ class TestFingerprint:
         fp = build_fingerprint("o/r", {}, {"Go": 500, "Shell": 2})
 
         assert fp.language == "Go"
+
+    def test_build_fingerprint_includes_legacy_python_manifests(self):
+        entries = [
+            {"name": "setup.py", "type": "file"},
+            {"name": "setup.cfg", "type": "file"},
+        ]
+        manifest_texts = {
+            "setup.py": 'setup(install_requires=["requests"])',
+            "setup.cfg": "[options]\ninstall_requires =\n    click\n",
+        }
+
+        fp = build_fingerprint("o/r", {}, {}, "", entries, manifest_texts)
+
+        assert fp.manifests == ["setup.cfg", "setup.py"]
+        assert fp.dependencies == ["click", "requests"]
 
     def test_summary_truncates_readme_and_omits_file_listing(self):
         fp = _make_fingerprint(readme="x" * 500, top_level_files=["a", "b"])
@@ -559,7 +658,137 @@ class TestParseItemMetadata:
 
 
 # ---------------------------------------------------------------------------
-#  6. Fetcher (MockTransport, no network)
+#  6. Cache
+# ---------------------------------------------------------------------------
+
+
+class TestCache:
+    def test_put_then_get(self, cache):
+        cache.put("fingerprints", "Owner/Repo", {"repo": "Owner/Repo"})
+
+        assert cache.get("fingerprints", "owner/repo") == {"repo": "Owner/Repo"}
+
+    def test_hits_and_misses_are_counted(self, cache):
+        cache.put("dependencies", "o/r", {"dependencies": []})
+
+        cache.get("dependencies", "o/r")
+        cache.get("dependencies", "missing/repo")
+
+        assert cache.stats() == {"hits": 1, "misses": 1}
+
+    def test_ttl_expiry(self, cache, monkeypatch):
+        now = [1000.0]
+        monkeypatch.setattr(cache_module.time, "time", lambda: now[0])
+        cache.put("fingerprints", "o/r", {"repo": "o/r"})
+
+        now[0] += DEFAULT_TTL_SECONDS + 1
+
+        assert cache.get("fingerprints", "o/r") is None
+
+    def test_prune_keeps_newest_entries(self, tmp_path, monkeypatch):
+        now = [100.0]
+        monkeypatch.setattr(cache_module.time, "time", lambda: now[0])
+        cache = RepoSeekCache(str(tmp_path), max_entries=2)
+
+        cache.put("fingerprints", "old/repo", {"repo": "old/repo"})
+        now[0] = 200.0
+        cache.put("fingerprints", "mid/repo", {"repo": "mid/repo"})
+        now[0] = 300.0
+        cache.put("fingerprints", "new/repo", {"repo": "new/repo"})
+
+        path = tmp_path / "memory" / "reposeek" / "cache" / "fingerprints.json"
+        entries = json.loads(path.read_text())["entries"]
+
+        assert set(entries) == {"mid/repo", "new/repo"}
+
+    def test_corrupt_file_is_a_miss(self, cache):
+        cache._file("fingerprints").write_text("{not json")
+
+        assert cache.get("fingerprints", "o/r") is None
+
+    def test_clear_one_kind(self, cache):
+        cache.put("fingerprints", "o/r", {"repo": "o/r"})
+        cache.put("dependencies", "o/r", {"dependencies": []})
+
+        cache.clear("fingerprints")
+
+        assert cache.get("fingerprints", "o/r") is None
+        assert cache.get("dependencies", "o/r") == {"dependencies": []}
+
+
+# ---------------------------------------------------------------------------
+#  7. Clustering
+# ---------------------------------------------------------------------------
+
+
+class TestClustering:
+    @pytest.mark.parametrize(
+        ("title", "expected"),
+        [
+            ("owner/foo", "foo"),
+            ("owner/foo-fork", "foo"),
+            ("owner/foo_clone", "foo"),
+            ("owner/foo-v2", "foo"),
+            ("owner/foo2", "foo"),
+            ("owner/python-httpx", "python-httpx"),
+        ],
+    )
+    def test_normalize_repo_name(self, title, expected):
+        assert normalize_repo_name(title) == expected
+
+    def test_same_name_across_owners_clusters(self):
+        first = _make_result(title="a/tool", score=0.5)
+        second = _make_result(title="b/tool", score=0.4)
+
+        clustered = cluster_results([first, second])
+
+        assert clustered[0].cluster_size == 2
+        assert clustered[1].duplicate_of == "a/tool"
+        assert clustered[1].cluster_id == "a/tool"
+
+    def test_highest_scored_result_is_representative(self):
+        low = _make_result(title="a/tool", score=0.2)
+        high = _make_result(title="b/tool", score=0.8)
+
+        clustered = cluster_results([low, high])
+
+        assert clustered[0].title == "b/tool"
+        assert clustered[0].cluster_size == 2
+        assert clustered[1].duplicate_of == "b/tool"
+
+    def test_reordered_name_tokens_cluster_when_descriptions_match(self):
+        first = _make_result(
+            title="a/bar-foo", description="A self hosted memory tool", score=0.5
+        )
+        second = _make_result(
+            title="b/foo-bar", description="A self hosted memory tool", score=0.4
+        )
+
+        clustered = cluster_results([first, second])
+
+        assert clustered[1].duplicate_of == first.title
+
+    def test_language_ports_do_not_cluster(self):
+        first = _make_result(title="encode/httpx", description="HTTP client")
+        second = _make_result(
+            title="someone/python-httpx", description="Python HTTP client"
+        )
+
+        clustered = cluster_results([first, second])
+
+        assert all(result.duplicate_of is None for result in clustered)
+
+    def test_singletons_are_untouched(self):
+        result = _make_result(title="a/unique")
+
+        clustered = cluster_results([result])
+
+        assert clustered == [result]
+        assert clustered[0].cluster_id is None
+
+
+# ---------------------------------------------------------------------------
+#  8. Fetcher (MockTransport, no network)
 # ---------------------------------------------------------------------------
 
 
@@ -622,6 +851,90 @@ class TestRepoFetcher:
         assert isinstance(result, Err)
         assert result.code == "RATE_LIMITED"
 
+    async def test_fetch_repo_fingerprint_cache_hit_skips_http(self, cache):
+        cache.put("fingerprints", "o/r", _make_fingerprint(repo="o/r").to_dict())
+        calls: list[httpx.URL] = []
+        transport = httpx.MockTransport(
+            lambda request: calls.append(request.url) or httpx.Response(500)
+        )
+
+        async with httpx.AsyncClient(transport=transport) as client:
+            result = await fetch_repo_fingerprint("o/r", client=client, cache=cache)
+
+        assert isinstance(result, Ok)
+        assert result.value.repo == "o/r"
+        assert calls == []
+
+    async def test_fetch_repo_fingerprint_refresh_bypasses_cache(self, cache):
+        cache.put("fingerprints", "o/r", _make_fingerprint(repo="o/r").to_dict())
+        transport = httpx.MockTransport(lambda request: httpx.Response(404))
+
+        async with httpx.AsyncClient(transport=transport) as client:
+            result = await fetch_repo_fingerprint(
+                "o/r", client=client, cache=cache, refresh=True
+            )
+
+        assert isinstance(result, Err)
+        assert result.code == "NOT_FOUND"
+
+    async def test_candidate_dependencies_cache_hit_skips_http(self, cache):
+        cache.put(
+            "dependencies",
+            "o/r",
+            {"dependencies": ["fastapi"], "manifest": "pyproject.toml"},
+        )
+        calls: list[httpx.URL] = []
+        transport = httpx.MockTransport(
+            lambda request: calls.append(request.url) or httpx.Response(500)
+        )
+
+        async with httpx.AsyncClient(transport=transport) as client:
+            deps, manifest = await fetch_candidate_dependencies(
+                client, "o/r", "Python", cache=cache
+            )
+
+        assert deps == ["fastapi"]
+        assert manifest == "pyproject.toml"
+        assert calls == []
+
+    async def test_candidate_dependencies_are_cached(self, cache):
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/contents"):
+                return httpx.Response(
+                    200, json=[{"name": "package.json", "type": "file"}]
+                )
+            if request.url.path.endswith("/contents/package.json"):
+                return httpx.Response(200, text='{"dependencies": {"react": "18"}}')
+            return httpx.Response(404)
+
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            deps, _manifest = await fetch_candidate_dependencies(
+                client, "o/r", "JavaScript", cache=cache
+            )
+
+        assert deps == ["react"]
+        assert cache.get("dependencies", "o/r") == {
+            "dependencies": ["react"],
+            "manifest": "package.json",
+        }
+
+    async def test_candidate_without_manifest_caches_empty_result(self, cache):
+        transport = httpx.MockTransport(
+            lambda request: httpx.Response(200, json=[{"name": "src", "type": "dir"}])
+        )
+
+        async with httpx.AsyncClient(transport=transport) as client:
+            deps, manifest = await fetch_candidate_dependencies(
+                client, "o/r", "Python", cache=cache
+            )
+
+        assert (deps, manifest) == ([], None)
+        assert cache.get("dependencies", "o/r") == {
+            "dependencies": [],
+            "manifest": None,
+        }
+
     async def test_candidate_dependencies_prefers_language_manifest(self):
         def handler(request: httpx.Request) -> httpx.Response:
             path = request.url.path
@@ -681,7 +994,7 @@ class TestRepoFetcher:
 
 
 # ---------------------------------------------------------------------------
-#  7. Seed endpoint
+#  9. Seed endpoint
 # ---------------------------------------------------------------------------
 
 
@@ -724,6 +1037,7 @@ class TestSeedEndpoint:
         assert response.status_code == 200
         data = response.json()
         assert data["seed"]["repo"] == "seed/repo"
+        assert data["cache"] == {"hits": 0, "misses": 0}
         titles = [repo["title"] for repo in data["repos"]]
         assert titles == ["candidate/repo"]
 
@@ -826,7 +1140,7 @@ class TestSeedEndpoint:
         fp = _make_fingerprint(dependencies=["fastapi", "httpx"])
         results = [_make_result(title="a/repo"), _make_result(title="b/repo")]
 
-        async def _enrich(candidates, limit):
+        async def _enrich(candidates, limit, cache=None, refresh=False):
             return [replace(r, dependencies=["fastapi", "httpx"]) for r in candidates]
 
         with (
@@ -856,6 +1170,61 @@ class TestSeedEndpoint:
             repo["score_breakdown"]["dependency"] == 1.0
             for repo in response.json()["repos"]
         )
+
+    def test_seed_scan_passes_refresh_flag(self):
+        payload = {
+            "batch_id": "abc123",
+            "depth": 0,
+            "seed": {"repo": "seed/repo"},
+            "cache": {"hits": 0, "misses": 0},
+            "repos": [],
+        }
+        with patch(
+            "core.reposeek.router.scan_from_seed",
+            new_callable=AsyncMock,
+            return_value=Ok(value=payload),
+        ) as scan:
+            response = self._post(
+                {
+                    "project": "my-project",
+                    "repo_url": "seed/repo",
+                    "enrich": True,
+                    "refresh": True,
+                }
+            )
+
+        assert response.status_code == 200
+        scan.assert_awaited_once_with(
+            "my-project", "seed/repo", enrich=True, refresh=True
+        )
+
+    def test_seed_scan_annotates_near_duplicates(self):
+        fp = _make_fingerprint()
+        with (
+            patch(
+                "core.reposeek.seed.fetch_repo_fingerprint",
+                new_callable=AsyncMock,
+                return_value=Ok(value=fp),
+            ),
+            patch(
+                "core.reposeek.seed.search_github_queries",
+                new_callable=AsyncMock,
+                return_value=Ok(
+                    value=[
+                        _make_result(title="a/tool", description="same tool"),
+                        _make_result(title="b/tool", description="same tool"),
+                    ]
+                ),
+            ),
+        ):
+            response = self._post(
+                {"project": "my-project", "repo_url": "seed/repo", "enrich": False}
+            )
+
+        assert response.status_code == 200
+        repos = response.json()["repos"]
+        assert repos[0]["cluster_size"] == 2
+        assert repos[1]["duplicate_of"] == "a/tool"
 
     def test_export_marks_seed_batches(self):
         fp = _make_fingerprint(dependencies=["fastapi", "httpx"])
