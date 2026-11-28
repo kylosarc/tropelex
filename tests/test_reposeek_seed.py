@@ -20,6 +20,7 @@ from core.github.search_client import parse_item
 from core.reposeek import fingerprint as fingerprint_module
 from core.reposeek.cache import CACHE_VERSION, DEFAULT_TTL_SECONDS, RepoSeekCache
 from core.reposeek.clustering import cluster_results, normalize_repo_name
+from core.reposeek.filters import ResultFilters
 from core.reposeek.fingerprint import (
     RepoFingerprint,
     _setup_cfg_via_regex,
@@ -1211,6 +1212,28 @@ class TestSeedEndpoint:
         client = TestClient(_make_test_app())
         return client.post("/api/reposeek/seed", json=payload)
 
+    def _seed_with_results(self, results, fingerprint=None, **overrides):
+        fp = fingerprint or _make_fingerprint()
+        payload = {
+            "project": "my-project",
+            "repo_url": "seed/repo",
+            "enrich": False,
+        }
+        payload.update(overrides)
+        with (
+            patch(
+                "core.reposeek.seed.fetch_repo_fingerprint",
+                new_callable=AsyncMock,
+                return_value=Ok(value=fp),
+            ),
+            patch(
+                "core.reposeek.seed.search_github_queries",
+                new_callable=AsyncMock,
+                return_value=Ok(value=results),
+            ),
+        ):
+            return self._post(payload)
+
     def test_seed_scan_persists_batch_and_scores(self, store):
         fp = _make_fingerprint()
         candidate = _make_result(
@@ -1402,9 +1425,13 @@ class TestSeedEndpoint:
             )
 
         assert response.status_code == 200
-        scan.assert_awaited_once_with(
-            "my-project", "seed/repo", enrich=True, refresh=True
-        )
+        args, kwargs = scan.await_args
+        assert args == ("my-project", "seed/repo")
+        assert kwargs == {
+            "enrich": True,
+            "refresh": True,
+            "filters": ResultFilters(),
+        }
 
     def test_seed_scan_annotates_near_duplicates(self):
         fp = _make_fingerprint()
@@ -1433,6 +1460,141 @@ class TestSeedEndpoint:
         repos = response.json()["repos"]
         assert repos[0]["cluster_size"] == 2
         assert repos[1]["duplicate_of"] == "a/tool"
+
+    def test_seed_scan_applies_filters_and_stores_them(self, store):
+        results = [
+            _make_result(title="mit/popular", stars=500, license="MIT"),
+            _make_result(title="gpl/popular", stars=900, license="GPL-3.0"),
+            _make_result(title="mit/archived", stars=500, license="MIT", archived=True),
+            _make_result(title="mit/fork", stars=500, license="MIT", fork=True),
+            _make_result(title="mit/tiny", stars=5, license="MIT"),
+        ]
+
+        response = self._seed_with_results(
+            results,
+            min_stars=10,
+            license_mode="permissive",
+            include_archived=False,
+            include_forks=False,
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert [repo["title"] for repo in data["repos"]] == ["mit/popular"]
+        assert data["filters"]["license_mode"] == "permissive"
+        saved = store.list_batches("my-project")[0]
+        assert saved["filters"] == data["filters"]
+
+    def test_seed_scan_same_as_seed_license(self):
+        fingerprint = _make_fingerprint(license="MIT")
+        results = [
+            _make_result(title="same/mit", license="MIT"),
+            _make_result(title="other/apache", license="Apache-2.0"),
+        ]
+
+        response = self._seed_with_results(
+            results, fingerprint=fingerprint, license_mode="same_as_seed"
+        )
+
+        assert response.status_code == 200
+        assert [repo["title"] for repo in response.json()["repos"]] == ["same/mit"]
+
+    def test_seed_scan_rejects_unknown_license_mode(self):
+        response = self._post(
+            {
+                "project": "my-project",
+                "repo_url": "seed/repo",
+                "license_mode": "bogus",
+            }
+        )
+
+        assert response.status_code == 422
+
+    def test_project_scan_applies_filters(self):
+        results = [
+            _make_result(title="big/mit", stars=500, license="MIT"),
+            _make_result(title="big/gpl", stars=900, license="GPL-3.0"),
+            _make_result(title="small/mit", stars=5, license="MIT"),
+        ]
+
+        with (
+            patch(
+                "core.reposeek.router._load_profile_from_memory",
+                return_value={"tech_stack": ["Python"], "description": "x", "patterns": []},
+            ),
+            patch(
+                "core.reposeek.router.search_github",
+                new_callable=AsyncMock,
+                return_value=Ok(value=results),
+            ),
+            patch("core.reposeek.router.score_results", return_value=results),
+        ):
+            client = TestClient(_make_test_app())
+            response = client.get(
+                "/api/reposeek/scan",
+                params={
+                    "project": "my-project",
+                    "min_stars": 10,
+                    "license_mode": "permissive",
+                },
+            )
+
+        assert response.status_code == 200
+        assert [repo["title"] for repo in response.json()["repos"]] == ["big/mit"]
+
+    def test_project_scan_rejects_same_as_seed_mode(self):
+        client = TestClient(_make_test_app())
+        response = client.get(
+            "/api/reposeek/scan",
+            params={"project": "my-project", "license_mode": "same_as_seed"},
+        )
+
+        assert response.status_code == 422
+
+    def test_item_scan_inherits_parent_filters(self, store):
+        parent_item = _make_result(title="parent/repo").to_dict()
+        store.add_batch(
+            "my-project",
+            {
+                "id": "parent1",
+                "depth": 0,
+                "parent_batch_id": None,
+                "source_item": None,
+                "filters": {
+                    "min_stars": 10,
+                    "pushed_within_days": None,
+                    "license_mode": "permissive",
+                    "include_archived": False,
+                    "include_forks": True,
+                },
+                "query": {},
+                "results": [parent_item],
+                "item_scans_used": 0,
+            },
+        )
+        child_results = [
+            _make_result(title="child/mit", stars=50, license="MIT"),
+            _make_result(title="child/gpl", stars=500, license="GPL-3.0"),
+        ]
+
+        with (
+            patch(
+                "core.reposeek.router.search_github",
+                new_callable=AsyncMock,
+                return_value=Ok(value=child_results),
+            ),
+            patch("core.reposeek.router.score_results", return_value=child_results),
+        ):
+            client = TestClient(_make_test_app())
+            response = client.post(
+                "/api/reposeek/my-project/batches/parent1/items/scan",
+                json={"item_url": "https://github.com/parent/repo"},
+            )
+
+        assert response.status_code == 200
+        assert [repo["title"] for repo in response.json()["repos"]] == ["child/mit"]
+        child_batch = store.list_batches("my-project")[-1]
+        assert child_batch["filters"]["license_mode"] == "permissive"
 
     def test_export_marks_seed_batches(self):
         fp = _make_fingerprint(dependencies=["fastapi", "httpx"])

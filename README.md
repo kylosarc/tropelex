@@ -440,6 +440,8 @@ Each result has three actions:
 
 Copy the current batch as JSON or Markdown, or export the project's full scan history as one Markdown file. Configure `GITHUB_TOKEN` or `GH_TOKEN` to raise GitHub's rate limit above the unauthenticated 60/hr.
 
+Both scan endpoints accept result filters: `min_stars`, `pushed_within_days`, `license_mode` (`any`, `permissive`, `no_copyleft`, or `same_as_seed` on seed scans), `include_archived`, and `include_forks`. Filters run after scoring and before duplicate clustering/capping; item scans inherit the parent batch's filters. `permissive` and `same_as_seed` reject unknown licenses; any recency filter rejects repos with an unknown last-push date.
+
 ### Team & Collaboration
 Getting decisions to the humans (and other agents) who need them.
 
@@ -611,8 +613,8 @@ The server exposes a REST API at `http://localhost:8766/api/`:
 
 | Method | Endpoint | Description |
 |---|---|---|
-| GET | `/api/reposeek/scan?project=` | Scan for repos similar to a project's own profile; persists a new depth-0 batch |
-| POST | `/api/reposeek/seed` | Scan from a seed repo URL — fingerprint (languages/topics/README/manifests/file tree/license), dependency + README + shape enrichment, explainable scoring, duplicate clustering; persists a new depth-0 batch. `enrich` defaults true; `refresh` bypasses the 24h cache |
+| GET | `/api/reposeek/scan?project=` | Scan for repos similar to a project's own profile; supports `min_stars`, `pushed_within_days`, `license_mode`, `include_archived`, `include_forks`; persists a new depth-0 batch |
+| POST | `/api/reposeek/seed` | Scan from a seed repo URL — fingerprint (languages/topics/README/manifests/file tree/license), dependency + README + shape enrichment, explainable scoring, duplicate clustering; supports the same filters plus `same_as_seed` license mode; persists a new depth-0 batch. `enrich` defaults true; `refresh` bypasses the 24h cache |
 | POST | `/api/reposeek/{project}/batches/{batch_id}/items/scan` | "Scan Item" —> profile one result as its own project, search from it, persist a child batch |
 | POST | `/api/reposeek/{project}/exclude` | Permanently exclude a repo from future scans |
 | DELETE | `/api/reposeek/{project}/exclude?url=` | Undo an exclude |
@@ -1044,6 +1046,7 @@ Tropelex/
 │   │   ├── fingerprint.py   # Repo fingerprint: URL parsing, manifest parsers, overlap
 │   │   ├── repo_fetcher.py  # GitHub IO for fingerprints + candidate enrichment
 │   │   ├── similarity.py    # Local README TF-IDF + file-tree shape similarity
+│   │   ├── filters.py       # License/recency/stars/archived/fork result filters
 │   │   ├── cache.py         # 24h TTL cache for fingerprints, evidence, READMEs
 │   │   ├── clustering.py    # Near-duplicate annotation (duplicate_of/cluster_size)
 │   │   ├── seed.py          # Seed scan pipeline (fingerprint → search → score → batch)

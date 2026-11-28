@@ -36,6 +36,19 @@
     return (typeof state !== 'undefined' && state.currentProject) || (typeof currentProject !== 'undefined' && currentProject) || null;
   }
 
+  /** Read the result-filter controls. */
+  function getFilters() {
+    const updated = document.getElementById('rs-filter-updated')?.value || '';
+    const minStars = parseInt(document.getElementById('rs-filter-min-stars')?.value || '0', 10);
+    return {
+      min_stars: Number.isFinite(minStars) && minStars > 0 ? minStars : 0,
+      pushed_within_days: updated ? parseInt(updated, 10) : null,
+      license_mode: document.getElementById('rs-filter-license')?.value || 'any',
+      include_archived: !!document.getElementById('rs-filter-archived')?.checked,
+      include_forks: !!document.getElementById('rs-filter-forks')?.checked,
+    };
+  }
+
   /** Render a single match-reason tag. */
   function renderReason(reason) {
     return `<span class="inline-block bg-accent-sky/10 text-accent-sky border border-accent-sky/20 px-2 py-0.5 rounded font-code-sm text-code-sm">${escapeHtml(reason)}</span>`;
@@ -291,12 +304,27 @@
       return;
     }
 
+    const filters = getFilters();
+    if (filters.license_mode === 'same_as_seed') {
+      renderError('“Same as seed” license filtering is only available for seed scans.');
+      return;
+    }
+
     clearState();
     setLoading(true);
 
     try {
-      const url = `${SCAN_ENDPOINT}?project=${encodeURIComponent(project)}`;
-      const res = await fetch(url);
+      const params = new URLSearchParams({
+        project,
+        min_stars: String(filters.min_stars),
+        license_mode: filters.license_mode,
+        include_archived: String(filters.include_archived),
+        include_forks: String(filters.include_forks),
+      });
+      if (filters.pushed_within_days != null) {
+        params.set('pushed_within_days', String(filters.pushed_within_days));
+      }
+      const res = await fetch(`${SCAN_ENDPOINT}?${params.toString()}`);
 
       if (!res.ok) {
         const detail = await extractErrorDetail(res);
@@ -346,6 +374,7 @@
           project,
           repo_url: repoUrl,
           refresh: !!document.getElementById('rs-seed-refresh')?.checked,
+          ...getFilters(),
         }),
       });
 

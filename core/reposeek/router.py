@@ -8,12 +8,14 @@ Mount into the main app:
 
 import logging
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from core.reposeek.clustering import cluster_results
+from core.reposeek.filters import ResultFilters, apply_filters
 from core.reposeek.github_client import search_github
 from core.reposeek.models import RepoResult, SeekQuery
 from core.reposeek.scoring import score_results
@@ -51,6 +53,11 @@ class SeedRequest(BaseModel):
     repo_url: str = Field(..., max_length=300)
     enrich: bool = True
     refresh: bool = False
+    min_stars: int = Field(0, ge=0)
+    pushed_within_days: int | None = Field(None, ge=1)
+    license_mode: Literal["any", "permissive", "no_copyleft", "same_as_seed"] = "any"
+    include_archived: bool = True
+    include_forks: bool = True
 
 
 def _validate_project(name: str) -> str:
@@ -116,8 +123,9 @@ async def _fetch_readme_as_profile(project: str) -> dict | None:
         return None
 
 
-async def _do_scan(project: str) -> dict:
+async def _do_scan(project: str, filters: ResultFilters | None = None) -> dict:
     """Core scan logic — load profile, search GitHub, score, return."""
+    filters = filters or ResultFilters()
     profile = _load_profile_from_memory(project)
     if not profile:
         profile = await _fetch_readme_as_profile(project)
@@ -167,9 +175,10 @@ async def _do_scan(project: str) -> dict:
     # in child batches.
     store = RepoSeekStore()
     excluded = store.excluded_urls(project)
-    filtered = cluster_results(
-        [r for r in scored if r.url not in excluded][:_MAX_BATCH_RESULTS]
+    allowed = apply_filters(
+        [r for r in scored if r.url not in excluded], filters
     )
+    filtered = cluster_results(allowed[:_MAX_BATCH_RESULTS])
 
     batch = {
         "id": store.new_batch_id(),
@@ -177,6 +186,7 @@ async def _do_scan(project: str) -> dict:
         "depth": 0,
         "parent_batch_id": None,
         "source_item": None,
+        "filters": filters.to_dict(),
         "query": query.to_dict(),
         "results": [r.to_dict() for r in filtered],
         "item_scans_used": 0,
@@ -198,15 +208,30 @@ def _profile_from_repo_result(repo: RepoResult) -> dict:
 
 
 @router.get("/scan")
-async def scan(project: str = Query(..., description="Project name to scan for")):
+async def scan(
+    project: str = Query(..., description="Project name to scan for"),
+    min_stars: int = Query(0, ge=0),
+    pushed_within_days: int | None = Query(None, ge=1),
+    license_mode: Literal["any", "permissive", "no_copyleft"] = Query("any"),
+    include_archived: bool = Query(True),
+    include_forks: bool = Query(True),
+):
     """Search GitHub for repos matching a Tropelex project profile.
 
     Reads project data from memory (tech_stack, description, patterns),
     falls back to README extraction, then scores results by similarity.
-    Persists the result as a new depth-0 batch.
+    Persists the result as a new depth-0 batch. Result filters are applied
+    before clustering and capping.
     """
     project = _validate_project(project)
-    return await _do_scan(project)
+    filters = ResultFilters(
+        min_stars=min_stars,
+        pushed_within_days=pushed_within_days,
+        license_mode=license_mode,
+        include_archived=include_archived,
+        include_forks=include_forks,
+    )
+    return await _do_scan(project, filters)
 
 
 _SEED_STATUS_BY_CODE = {
@@ -230,7 +255,17 @@ async def seed_scan(body: SeedRequest):
     """
     project = _validate_project(body.project)
     result = await scan_from_seed(
-        project, body.repo_url, enrich=body.enrich, refresh=body.refresh
+        project,
+        body.repo_url,
+        enrich=body.enrich,
+        refresh=body.refresh,
+        filters=ResultFilters(
+            min_stars=body.min_stars,
+            pushed_within_days=body.pushed_within_days,
+            license_mode=body.license_mode,
+            include_archived=body.include_archived,
+            include_forks=body.include_forks,
+        ),
     )
     if isinstance(result, Err):
         status = _SEED_STATUS_BY_CODE.get(result.code, 500)
@@ -304,12 +339,17 @@ async def scan_item(project: str, batch_id: str, body: ItemScanRequest):
 
     scored = score_results(result.value, profile)
 
+    filters = ResultFilters.from_dict(batch.get("filters"))
+    seed_license = (batch.get("seed") or {}).get("license")
     excluded = store.excluded_urls(project)
     parent_urls = {r.get("url") for r in batch.get("results", [])}
     blocked = excluded | parent_urls
-    filtered = cluster_results(
-        [r for r in scored if r.url not in blocked][:_MAX_BATCH_RESULTS]
+    allowed = apply_filters(
+        [r for r in scored if r.url not in blocked],
+        filters,
+        seed_license=seed_license,
     )
+    filtered = cluster_results(allowed[:_MAX_BATCH_RESULTS])
 
     store.bump_item_scans_used(project, batch_id)
 
@@ -319,6 +359,7 @@ async def scan_item(project: str, batch_id: str, body: ItemScanRequest):
         "depth": batch["depth"] + 1,
         "parent_batch_id": batch_id,
         "source_item": {"title": repo.title, "url": repo.url},
+        "filters": filters.to_dict(),
         "query": query.to_dict(),
         "results": [r.to_dict() for r in filtered],
         "item_scans_used": 0,
