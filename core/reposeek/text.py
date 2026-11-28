@@ -38,8 +38,13 @@ def extract_search_terms(description: str, max_words: int = 3) -> str:
             continue
         if clean in _STOP_WORDS:
             continue
-        # Skip verbs/adj suffixes
-        if len(clean) > 4 and (clean.endswith("ing") or clean.endswith("ed") or clean.endswith("es")):
+        # Skip verbs/adj suffixes, but keep hyphenated compounds such as
+        # "self-hosted" -- the hyphen is a strong signal, not a verb ending.
+        if (
+            len(clean) > 4
+            and "-" not in clean
+            and (clean.endswith("ing") or clean.endswith("ed") or clean.endswith("es"))
+        ):
             if clean not in _PLURAL_TECH:
                 continue
         keywords.append(clean)

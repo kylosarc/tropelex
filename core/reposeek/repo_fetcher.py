@@ -25,7 +25,11 @@ from core.reposeek.fingerprint import (
     parse_manifest,
 )
 from core.reposeek.models import RepoResult
-from core.reposeek.similarity import file_tree_similarity, readme_similarities
+from core.reposeek.similarity import (
+    file_tree_similarity,
+    query_readme_similarities,
+    readme_similarities,
+)
 from core.result import Err, Ok, Result
 
 logger = logging.getLogger("reposeek.repo_fetcher")
@@ -305,6 +309,47 @@ async def fetch_candidate_dependencies(
         client, repo, language, cache=cache, refresh=refresh
     )
     return evidence.dependencies, evidence.manifest
+
+
+async def enrich_readmes(
+    results: list[RepoResult],
+    query_text: str,
+    limit: int = MAX_ENRICHED_RESULTS,
+    client: httpx.AsyncClient | None = None,
+    cache: RepoSeekCache | None = None,
+    refresh: bool = False,
+) -> list[RepoResult]:
+    """Attach README coverage scores for a short description query.
+
+    Used by describe-mode scans: no manifests or file-tree comparison are
+    needed, only a README per candidate. The README cache makes repeat
+    scans free.
+    """
+    if not results or limit <= 0 or not (query_text or "").strip():
+        return list(results)
+
+    head = results[:limit]
+    tail = results[limit:]
+
+    async def _run(active_client: httpx.AsyncClient) -> list[RepoResult]:
+        readmes = await asyncio.gather(
+            *[
+                fetch_readme(active_client, repo.title, cache=cache, refresh=refresh)
+                for repo in head
+            ]
+        )
+        scores = query_readme_similarities(query_text, list(readmes))
+        return [
+            replace(repo, readme_similarity=score)
+            for repo, score in zip(head, scores)
+        ]
+
+    if client is not None:
+        head = await _run(client)
+    else:
+        async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT) as own_client:
+            head = await _run(own_client)
+    return head + tail
 
 
 async def enrich_results(

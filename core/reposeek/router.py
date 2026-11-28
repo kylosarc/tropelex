@@ -15,6 +15,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from core.reposeek.clustering import cluster_results
+from core.reposeek.describe import scan_from_description
 from core.reposeek.filters import ResultFilters, apply_filters
 from core.reposeek.github_client import search_github
 from core.reposeek.models import RepoResult, SeekQuery
@@ -56,6 +57,20 @@ class SeedRequest(BaseModel):
     min_stars: int = Field(0, ge=0)
     pushed_within_days: int | None = Field(None, ge=1)
     license_mode: Literal["any", "permissive", "no_copyleft", "same_as_seed"] = "any"
+    include_archived: bool = True
+    include_forks: bool = True
+
+
+class DescribeRequest(BaseModel):
+    project: str
+    description: str = Field(..., min_length=3, max_length=1000)
+    language: str | None = Field(None, max_length=50)
+    topics: list[str] = Field(default_factory=list)
+    enrich: bool = True
+    refresh: bool = False
+    min_stars: int = Field(0, ge=0)
+    pushed_within_days: int | None = Field(None, ge=1)
+    license_mode: Literal["any", "permissive", "no_copyleft"] = "any"
     include_archived: bool = True
     include_forks: bool = True
 
@@ -243,6 +258,12 @@ _SEED_STATUS_BY_CODE = {
 }
 
 
+def _raise_scan_error(result: Err) -> None:
+    status = _SEED_STATUS_BY_CODE.get(result.code, 500)
+    headers = {"Retry-After": "60"} if result.code == "RATE_LIMITED" else None
+    raise HTTPException(status_code=status, detail=result.error, headers=headers)
+
+
 @router.post("/seed")
 async def seed_scan(body: SeedRequest):
     """Find repos similar to a seed repository URL.
@@ -268,9 +289,37 @@ async def seed_scan(body: SeedRequest):
         ),
     )
     if isinstance(result, Err):
-        status = _SEED_STATUS_BY_CODE.get(result.code, 500)
-        headers = {"Retry-After": "60"} if result.code == "RATE_LIMITED" else None
-        raise HTTPException(status_code=status, detail=result.error, headers=headers)
+        _raise_scan_error(result)
+    return result.value
+
+
+@router.post("/describe")
+async def describe_scan(body: DescribeRequest):
+    """Find repos matching a free-text description.
+
+    A third input mode: no project memory or seed repo required. Queries are
+    built from the description's keywords (plus optional topics), then
+    candidates are ranked by language, topics, description overlap, and
+    IDF-weighted README coverage of the description's vocabulary.
+    """
+    project = _validate_project(body.project)
+    result = await scan_from_description(
+        project,
+        body.description,
+        language=body.language,
+        topics=body.topics,
+        enrich=body.enrich,
+        refresh=body.refresh,
+        filters=ResultFilters(
+            min_stars=body.min_stars,
+            pushed_within_days=body.pushed_within_days,
+            license_mode=body.license_mode,
+            include_archived=body.include_archived,
+            include_forks=body.include_forks,
+        ),
+    )
+    if isinstance(result, Err):
+        _raise_scan_error(result)
     return result.value
 
 
@@ -481,6 +530,7 @@ async def list_batches(project: str):
             "created_at": b.get("created_at"),
             "result_count": len(b.get("results", [])),
             "item_scans_used": b.get("item_scans_used", 0),
+            "mode": "seed" if b.get("seed") else "describe" if b.get("describe") else "project",
         }
         for b in batches
     ]
@@ -525,11 +575,15 @@ async def export_batches(
     for b in batches:
         source_item = b.get("source_item")
         seed = b.get("seed")
+        describe = b.get("describe")
         if source_item:
             lineage = f"Derived from: {source_item['title']} (round {b.get('depth', 0)})"
         elif seed:
             deps = len(seed.get("dependencies", []))
             lineage = f"Seed: {seed.get('repo')} ({deps} dependenc{'y' if deps == 1 else 'ies'})"
+        elif describe:
+            text = (describe.get("description") or "").strip()
+            lineage = f"Description: {text[:100]}"
         else:
             lineage = "Initial scan"
         lines.append(f"## Batch {b.get('id')} — depth {b.get('depth', 0)}")

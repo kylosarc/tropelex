@@ -37,6 +37,13 @@ _SEED_WEIGHTS = {
     "readme": 0.15,
     "file_tree": 0.10,
 }
+_DESCRIBE_WEIGHTS = {
+    "language": 0.25,
+    "topics": 0.20,
+    "stars": 0.10,
+    "description": 0.20,
+    "readme": 0.25,
+}
 
 _ARCHIVED_PENALTY = 0.5
 _FORK_PENALTY = 0.85
@@ -128,7 +135,12 @@ def score_results(results: list[RepoResult], profile: dict) -> list[RepoResult]:
     profile_topics = profile.get("topics", [])
     seed_deps = profile.get("dependencies", [])
     seed_dep_count = len(scoring_dependencies(seed_deps))
-    weights = _SEED_WEIGHTS if seed_deps else _PROJECT_WEIGHTS
+    if profile.get("mode") == "describe":
+        weights = _DESCRIBE_WEIGHTS
+    elif seed_deps:
+        weights = _SEED_WEIGHTS
+    else:
+        weights = _PROJECT_WEIGHTS
 
     scored: list[RepoResult] = []
     for r in results:

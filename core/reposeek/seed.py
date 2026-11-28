@@ -25,6 +25,7 @@ from core.reposeek.github_client import search_github_queries
 from core.reposeek.repo_fetcher import MAX_ENRICHED_RESULTS, enrich_results, fetch_repo_fingerprint
 from core.reposeek.scoring import score_results
 from core.reposeek.storage import RepoSeekStore
+from core.reposeek.urls import canonical_url as _canonical_url
 from core.result import Err, Ok, Result
 
 logger = logging.getLogger("reposeek.seed")
@@ -34,10 +35,6 @@ MAX_BATCH_RESULTS = 20
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _canonical_url(url: str) -> str:
-    return (url or "").strip().rstrip("/").lower()
 
 
 async def scan_from_seed(

@@ -63,7 +63,7 @@ The same mechanisms that make an agent's memory useful also make its behavior au
 | **Agent Skills** | Track what the agent has become proficient at per project |
 | **Prompt Genealogy** | Track which compression strategies produce the best outcomes |
 | **Research Feeds** | Scheduled monitoring with auto-ingest to citations |
-| **Repo Seek** | Finds GitHub repos similar to a project's own tech stack/description — or to a seed repo's dependency fingerprint — scored with an inspectable per-signal breakdown. Drill into any result as its own search seed, bounded to 3 drill-downs per batch, 2 rounds deep, with a lineage breadcrumb. Exclude unwanted matches permanently, or bookmark one straight into Tropebook as a citation |
+| **Repo Seek** | Finds GitHub repos similar to a project's own tech stack/description, a seed repo's dependency fingerprint, or a free-text description — scored with an inspectable per-signal breakdown. Drill into any result as its own search seed, bounded to 3 drill-downs per batch, 2 rounds deep, with a lineage breadcrumb. Exclude unwanted matches permanently, filter by license/recency/stars/status, or bookmark one straight into Tropebook as a citation |
 | **Deep Research** | Two research engines side by side: multi-source scan via last30days (Reddit, X, YouTube, GitHub, HN, Polymarket + LLM synthesis) and citation-grade web research via web-researcher-mcp, plus a hybrid mode that runs both and has the LLM merge/dedupe them into one report |
 | **Ghost Decisions** | Silent objective-drift detection: code contradicts decisions without anyone saying so ([SAFETY.md](SAFETY.md#silent-objective-drift-detection)) |
 | **Explainable Memory** | Conversational "why do we...?" with full causal chain |
@@ -432,6 +432,8 @@ Finds GitHub repositories similar to the current project, scored on tech-stack/l
 
 Fingerprints, candidate evidence, and READMEs are cached for 24 hours under `memory/reposeek/cache/`; send `"refresh": true` to bypass. Near-duplicate results (`owner/foo` vs `owner/foo-fork`, or reordered-name copies with matching descriptions) are annotated with `duplicate_of`/`cluster_size` instead of being silently dropped.
 
+**Describe search:** skip both the project profile and the seed repo — type what you want to build, with optional language/topics. Queries are generated from the description, then candidates are ranked by IDF-weighted README coverage of the description's distinctive vocabulary. That handles the short-query-vs-long-README mismatch that makes plain cosine similarity useless, without an embedding API.
+
 Each result has three actions:
 
 - **Scan Item**: profiles the result as if it were its own project and searches from there, forming a lineage tree (shown as a breadcrumb above the table). Bounded on purpose —> at most 3 drill-downs per batch, at most 2 rounds deep —> after which the tree is terminal. A search that turns up nothing new (everything found was already excluded, or already in the batch it was derived from) is a normal stopping point, not an error.
@@ -614,6 +616,7 @@ The server exposes a REST API at `http://localhost:8766/api/`:
 | Method | Endpoint | Description |
 |---|---|---|
 | GET | `/api/reposeek/scan?project=` | Scan for repos similar to a project's own profile; supports `min_stars`, `pushed_within_days`, `license_mode`, `include_archived`, `include_forks`; persists a new depth-0 batch |
+| POST | `/api/reposeek/describe` | Find repos from a free-text description, with optional `language`/`topics`; README-coverage ranking; same filters as `/scan`; persists a new depth-0 batch |
 | POST | `/api/reposeek/seed` | Scan from a seed repo URL — fingerprint (languages/topics/README/manifests/file tree/license), dependency + README + shape enrichment, explainable scoring, duplicate clustering; supports the same filters plus `same_as_seed` license mode; persists a new depth-0 batch. `enrich` defaults true; `refresh` bypasses the 24h cache |
 | POST | `/api/reposeek/{project}/batches/{batch_id}/items/scan` | "Scan Item" —> profile one result as its own project, search from it, persist a child batch |
 | POST | `/api/reposeek/{project}/exclude` | Permanently exclude a repo from future scans |
@@ -1045,9 +1048,11 @@ Tropelex/
 │   │   ├── github_client.py # Parallel, deduplicated GitHub Search API client
 │   │   ├── fingerprint.py   # Repo fingerprint: URL parsing, manifest parsers, overlap
 │   │   ├── repo_fetcher.py  # GitHub IO for fingerprints + candidate enrichment
-│   │   ├── similarity.py    # Local README TF-IDF + file-tree shape similarity
+│   │   ├── similarity.py    # Local README TF-IDF + query coverage + file-tree shape
 │   │   ├── filters.py       # License/recency/stars/archived/fork result filters
 │   │   ├── cache.py         # 24h TTL cache for fingerprints, evidence, READMEs
+│   │   ├── describe.py      # Free-text description scan pipeline
+│   │   ├── urls.py          # Canonical repo-URL comparisons
 │   │   ├── clustering.py    # Near-duplicate annotation (duplicate_of/cluster_size)
 │   │   ├── seed.py          # Seed scan pipeline (fingerprint → search → score → batch)
 │   │   ├── scoring.py       # Explainable similarity scoring (language/topic/stars/description/dependency)

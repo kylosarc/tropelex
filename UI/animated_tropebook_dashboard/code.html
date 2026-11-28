@@ -2809,6 +2809,34 @@ void main() {
             <!-- Seed fingerprint summary -->
             <div id="rs-seed-summary" class="hidden mb-4"></div>
 
+            <!-- Describe-it scan -->
+            <div class="glass-panel rounded-xl p-4 mb-4">
+                <label for="rs-describe-input" class="text-xs text-outline uppercase font-mono block mb-1">Or describe what you want</label>
+                <textarea id="rs-describe-input" rows="2" placeholder="e.g. self-hosted AI memory with MCP, audit trails, and a web dashboard" class="w-full bg-surface border border-glass-border rounded px-3 py-2 text-sm resize-y"></textarea>
+                <div class="flex flex-col sm:flex-row sm:items-end gap-3 mt-3">
+                    <div class="flex-1 min-w-0">
+                        <label for="rs-describe-language" class="text-xs text-outline uppercase font-mono block mb-1">Language (optional)</label>
+                        <input id="rs-describe-language" type="text" placeholder="e.g. Python" class="w-full bg-surface border border-glass-border rounded px-3 py-2 text-sm" />
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <label for="rs-describe-topics" class="text-xs text-outline uppercase font-mono block mb-1">Topics (comma-separated)</label>
+                        <input id="rs-describe-topics" type="text" placeholder="mcp, memory, audit" class="w-full bg-surface border border-glass-border rounded px-3 py-2 text-sm" />
+                    </div>
+                    <button id="rs-describe-btn" class="px-4 py-2 rounded-lg bg-accent-lime/20 text-accent-lime font-mono text-sm hover:bg-accent-lime/30 transition-all cursor-pointer flex items-center justify-center gap-2 shrink-0">
+                        <span id="rs-describe-spinner" class="hidden">
+                            <svg class="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
+                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                            </svg>
+                        </span>
+                        <span id="rs-describe-btn-text">Describe Search</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Describe summary -->
+            <div id="rs-describe-summary" class="hidden mb-4"></div>
+
             <!-- Lineage breadcrumb -- which batch a batch was derived from -->
             <div id="rs-lineage" class="hidden mb-4 text-xs font-mono text-outline flex items-center gap-1.5 flex-wrap"></div>
 

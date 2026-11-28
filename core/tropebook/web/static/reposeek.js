@@ -8,6 +8,7 @@
 
   const SCAN_ENDPOINT = '/api/reposeek/scan';
   const SEED_ENDPOINT = '/api/reposeek/seed';
+  const DESCRIBE_ENDPOINT = '/api/reposeek/describe';
   const MAX_DEPTH = 2;
   const MAX_ITEM_SCANS_PER_BATCH = 3;
 
@@ -122,6 +123,37 @@
     </div>`;
   }
 
+  /** Render the description summary above the results, if this batch has one. */
+  function renderDescribeSummary(describe) {
+    const el = document.getElementById('rs-describe-summary');
+    if (!el) return;
+    if (!describe || !describe.description) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+      return;
+    }
+
+    const text = describe.description.length > 120
+      ? `${describe.description.slice(0, 117)}…`
+      : describe.description;
+    const chips = [
+      `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-accent-lime/15 text-accent-lime border border-accent-lime/30 font-mono text-xs max-w-full break-words">“${escapeHtml(text)}”</span>`,
+    ];
+    if (describe.language) {
+      chips.push(`<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-raised/60 text-on-surface-variant border border-glass-border font-mono text-xs">${escapeHtml(describe.language)}</span>`);
+    }
+    const topicCount = Array.isArray(describe.topics) ? describe.topics.length : 0;
+    if (topicCount) {
+      chips.push(`<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-raised/60 text-on-surface-variant border border-glass-border font-mono text-xs">${topicCount} topic${topicCount === 1 ? '' : 's'}</span>`);
+    }
+
+    el.classList.remove('hidden');
+    el.innerHTML = `<div class="flex items-center gap-2 flex-wrap">
+      <span class="text-xs font-mono uppercase tracking-wider text-outline">Description search</span>
+      ${chips.join('')}
+    </div>`;
+  }
+
   /** Render the lineage breadcrumb strip above the results table. */
   function renderLineage() {
     const el = document.getElementById('rs-lineage');
@@ -154,6 +186,7 @@
     const repos = batch.repos || [];
     if (exportControls) exportControls.classList.remove('hidden');
     renderSeedSummary(batch.seed, batch.cache);
+    renderDescribeSummary(batch.describe);
 
     if (!Array.isArray(repos) || repos.length === 0) {
       wrapper.classList.add('hidden');
@@ -252,12 +285,14 @@
     const wrapper = document.getElementById('rs-results-wrapper');
     const tbody = document.getElementById('rs-results-body');
     const seedSummary = document.getElementById('rs-seed-summary');
+    const describeSummary = document.getElementById('rs-describe-summary');
 
     if (error) { error.classList.add('hidden'); error.innerHTML = ''; }
     if (empty) { empty.classList.add('hidden'); empty.innerHTML = ''; }
     if (wrapper) wrapper.classList.add('hidden');
     if (tbody) tbody.innerHTML = '';
     if (seedSummary) { seedSummary.classList.add('hidden'); seedSummary.innerHTML = ''; }
+    if (describeSummary) { describeSummary.classList.add('hidden'); describeSummary.innerHTML = ''; }
   }
 
   /** Set loading state — spinner visible, buttons disabled, scan line active. */
@@ -267,6 +302,8 @@
     const btnText = document.getElementById('rs-btn-text');
     const seedBtn = document.getElementById('rs-seed-btn');
     const seedSpinner = document.getElementById('rs-seed-spinner');
+    const describeBtn = document.getElementById('rs-describe-btn');
+    const describeSpinner = document.getElementById('rs-describe-spinner');
 
     if (btn) {
       btn.disabled = loading;
@@ -276,6 +313,8 @@
     if (btnText) btnText.classList.toggle('hidden', loading);
     if (seedBtn) seedBtn.disabled = loading;
     if (seedSpinner) seedSpinner.classList.toggle('hidden', !loading);
+    if (describeBtn) describeBtn.disabled = loading;
+    if (describeSpinner) describeSpinner.classList.toggle('hidden', !loading);
   }
 
   function apiErrorMessage(res, detail) {
@@ -391,6 +430,64 @@
       const data = await res.json();
       currentBatch = data;
       breadcrumbTrail = [{ label: `seed: ${(data.seed && data.seed.repo) || repoUrl}`, batchId: null }];
+      renderLineage();
+      renderResults(data);
+    } catch (err) {
+      renderError(`Network error: ${err.message || 'Could not reach the server.'}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  /** "Describe Search" — find repos from a free-text description. */
+  async function runDescribeScan() {
+    const project = getProject();
+    if (!project) {
+      renderError('No project selected. Select a project in the Memory tab first.');
+      return;
+    }
+
+    const description = (document.getElementById('rs-describe-input')?.value || '').trim();
+    if (description.length < 3) {
+      renderError('Describe what you want in at least a few words.');
+      return;
+    }
+    const language = (document.getElementById('rs-describe-language')?.value || '').trim();
+    const topics = (document.getElementById('rs-describe-topics')?.value || '')
+      .split(',')
+      .map((topic) => topic.trim())
+      .filter(Boolean);
+
+    clearState();
+    setLoading(true);
+
+    try {
+      const res = await fetch(DESCRIBE_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          project,
+          description,
+          language: language || null,
+          topics,
+          refresh: !!document.getElementById('rs-seed-refresh')?.checked,
+          ...getFilters(),
+        }),
+      });
+
+      if (!res.ok) {
+        const detail = await extractErrorDetail(res);
+        if (res.status === 503) {
+          renderError(`Rate limited: ${detail}`);
+        } else {
+          renderError(apiErrorMessage(res, detail));
+        }
+        return;
+      }
+
+      const data = await res.json();
+      currentBatch = data;
+      breadcrumbTrail = [{ label: `describe: ${description.slice(0, 40)}`, batchId: null }];
       renderLineage();
       renderResults(data);
     } catch (err) {
@@ -590,7 +687,9 @@
     if (!currentBatch) return;
     const repos = currentBatch.repos || [];
     const lines = [`# Repo Seek — ${getProject() || ''}`, ''];
-    if (currentBatch.seed) {
+    if (currentBatch.describe) {
+      lines.push(`Description: ${currentBatch.describe.description}`);
+    } else if (currentBatch.seed) {
       const deps = (currentBatch.seed.dependencies || []).length;
       lines.push(`Seed: ${currentBatch.seed.repo} (${deps} dependenc${deps === 1 ? 'y' : 'ies'})`);
     } else if (currentBatch.source_item) {
@@ -649,6 +748,15 @@
     if (seedInput) {
       seedInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') runSeedScan();
+      });
+    }
+
+    const describeBtn = document.getElementById('rs-describe-btn');
+    if (describeBtn) describeBtn.addEventListener('click', runDescribeScan);
+    const describeInput = document.getElementById('rs-describe-input');
+    if (describeInput) {
+      describeInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) runDescribeScan();
       });
     }
 

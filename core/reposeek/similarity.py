@@ -88,6 +88,52 @@ def readme_similarities(seed_readme: str, candidate_readmes: list[str]) -> list[
     return [round(_cosine(seed_vector, vector), 4) for vector in vectors[1:]]
 
 
+def query_readme_similarities(
+    query: str, candidate_readmes: list[str]
+) -> list[float]:
+    """IDF-weighted coverage of a short query's terms in each README.
+
+    Cosine is a poor fit when one side is a ten-word description and the other
+    is a long README: the length mismatch drags every score toward zero. This
+    measures "how much of the distinctive query vocabulary appears", weighting
+    terms that are rare across the candidate set more heavily.
+    """
+    query_counts = _term_counts(query)
+    if not query_counts or not candidate_readmes:
+        return [0.0 for _ in candidate_readmes]
+
+    documents = [_term_counts(readme) for readme in candidate_readmes]
+    total_documents = len(documents)
+    document_frequency: Counter[str] = Counter()
+    for document in documents:
+        document_frequency.update(document.keys())
+
+    weights = {
+        term: math.log((1 + total_documents) / (1 + document_frequency.get(term, 0)))
+        for term in query_counts
+    }
+    total_weight = sum(weights.values())
+    if total_weight <= 0:
+        presence = [
+            sum(1 for term in query_counts if term in document) / len(query_counts)
+            for document in documents
+        ]
+        return [round(score, 4) for score in presence]
+
+    return [
+        round(
+            sum(
+                weight
+                for term, weight in weights.items()
+                if term in document
+            )
+            / total_weight,
+            4,
+        )
+        for document in documents
+    ]
+
+
 def _overlap(a: set[str], b: set[str]) -> float:
     if not a or not b:
         return 0.0
