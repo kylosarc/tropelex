@@ -21,6 +21,11 @@ GHOST_SCAN_INTERVAL = 21600      # 6 hours
 STALE_CHECK_INTERVAL = 43200     # 12 hours
 PERSONA_MARKET_ESCALATION_INTERVAL = 21600  # 6 hours
 EVENT_DISPATCH_INTERVAL = 60     # 1 minute
+# Saved RepoSeek searches check their own next_run_at; this is how often the
+# scheduler asks. 0 disables scheduled RepoSeek runs entirely.
+REPOSEK_SAVED_TICK_INTERVAL = int(
+    os.environ.get("REPOSEK_SAVED_TICK_INTERVAL", "300")
+)
 # P8: configurable per plan.md's design -- operators auditing a more
 # sensitive harness surface may want this tighter than the 6h default.
 AGENT_AUDIT_INTERVAL = int(os.environ.get("AGENT_AUDIT_INTERVAL", "21600"))
@@ -61,6 +66,7 @@ class BackgroundScheduler:
         persona_market_escalation = 0
         agent_audit = 0
         event_dispatch = 0
+        reposeek_saved = 0
 
         while self._running:
             try:
@@ -72,6 +78,7 @@ class BackgroundScheduler:
                 persona_market_escalation += 60
                 agent_audit += 60
                 event_dispatch += 60
+                reposeek_saved += 60
 
                 if feed_tick >= FEED_TICK_INTERVAL:
                     feed_tick = 0
@@ -96,6 +103,13 @@ class BackgroundScheduler:
                 if event_dispatch >= EVENT_DISPATCH_INTERVAL:
                     event_dispatch = 0
                     await self._dispatch_events()
+
+                if (
+                    REPOSEK_SAVED_TICK_INTERVAL > 0
+                    and reposeek_saved >= REPOSEK_SAVED_TICK_INTERVAL
+                ):
+                    reposeek_saved = 0
+                    await self._tick_reposeek_saved()
 
             except asyncio.CancelledError:
                 break
@@ -122,6 +136,17 @@ class BackgroundScheduler:
                 await self._alert_on_feed_errors(runs)
         except Exception as exc:
             logger.error("Feed tick failed: %s", exc, exc_info=True)
+
+    async def _tick_reposeek_saved(self):
+        """Run due saved RepoSeek searches (project/seed/describe)."""
+        try:
+            from core.reposeek.saved import run_due_saved_searches
+
+            runs = await run_due_saved_searches(base_path=str(self.base_dir))
+            if runs:
+                logger.info("RepoSeek saved tick: %d run(s)", len(runs))
+        except Exception as exc:
+            logger.error("RepoSeek saved tick failed: %s", exc, exc_info=True)
 
     async def _alert_on_feed_errors(self, runs):
         """Send slack alerts for failed feed runs."""

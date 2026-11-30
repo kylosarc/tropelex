@@ -626,7 +626,11 @@ def _isolated_reposeek_store(tmp_path):
     repo's memory/reposeek/ directory (confirmed live: a bare test run
     left memory/reposeek/my-project.json sitting in the working tree).
     Scope storage to tmp_path for every test in this file instead."""
-    with patch("core.reposeek.router.RepoSeekStore", return_value=RepoSeekStore(str(tmp_path))):
+    _store = RepoSeekStore(str(tmp_path))
+    with (
+        patch("core.reposeek.router.RepoSeekStore", return_value=_store),
+        patch("core.reposeek.project.RepoSeekStore", return_value=_store),
+    ):
         yield
 
 
@@ -642,16 +646,16 @@ class TestRouter:
 
         with (
             patch(
-                "core.reposeek.router._load_profile_from_memory",
+                "core.reposeek.project._load_profile_from_memory",
                 return_value=profile,
             ),
             patch(
-                "core.reposeek.router.search_github",
+                "core.reposeek.project.search_github",
                 new_callable=AsyncMock,
                 return_value=Ok(value=search_results),
             ),
             patch(
-                "core.reposeek.router.score_results",
+                "core.reposeek.project.score_results",
                 return_value=search_results,
             ),
         ):
@@ -671,11 +675,11 @@ class TestRouter:
         # Arrange
         with (
             patch(
-                "core.reposeek.router._load_profile_from_memory",
+                "core.reposeek.project._load_profile_from_memory",
                 return_value=None,
             ),
             patch(
-                "core.reposeek.router._fetch_readme_as_profile",
+                "core.reposeek.project._fetch_readme_as_profile",
                 new_callable=AsyncMock,
                 return_value=None,
             ),
@@ -708,11 +712,11 @@ class TestRouter:
 
         with (
             patch(
-                "core.reposeek.router._load_profile_from_memory",
+                "core.reposeek.project._load_profile_from_memory",
                 return_value=profile,
             ),
             patch(
-                "core.reposeek.router.search_github",
+                "core.reposeek.project.search_github",
                 new_callable=AsyncMock,
                 return_value=Err(error="rate limited", code="RATE_LIMITED"),
             ),
@@ -733,11 +737,11 @@ class TestRouter:
 
         with (
             patch(
-                "core.reposeek.router._load_profile_from_memory",
+                "core.reposeek.project._load_profile_from_memory",
                 return_value=profile,
             ),
             patch(
-                "core.reposeek.router.search_github",
+                "core.reposeek.project.search_github",
                 new_callable=AsyncMock,
                 return_value=Err(error="internal failure", code="UNKNOWN"),
             ),
@@ -756,9 +760,9 @@ class TestRouter:
         results = [_make_result(title="a/repo"), _make_result(title="b/repo", url="https://github.com/b/repo")]
 
         with (
-            patch("core.reposeek.router._load_profile_from_memory", return_value=profile),
-            patch("core.reposeek.router.search_github", new_callable=AsyncMock, return_value=Ok(value=results)),
-            patch("core.reposeek.router.score_results", return_value=results),
+            patch("core.reposeek.project._load_profile_from_memory", return_value=profile),
+            patch("core.reposeek.project.search_github", new_callable=AsyncMock, return_value=Ok(value=results)),
+            patch("core.reposeek.project.score_results", return_value=results),
         ):
             client = TestClient(_make_test_app())
             response = client.get("/api/reposeek/scan", params={"project": "my-project"})
@@ -776,9 +780,9 @@ class TestRouter:
         results = [_make_result(title=f"owner/repo{i}", url=f"https://github.com/owner/repo{i}") for i in range(30)]
 
         with (
-            patch("core.reposeek.router._load_profile_from_memory", return_value=profile),
-            patch("core.reposeek.router.search_github", new_callable=AsyncMock, return_value=Ok(value=results)),
-            patch("core.reposeek.router.score_results", return_value=results),
+            patch("core.reposeek.project._load_profile_from_memory", return_value=profile),
+            patch("core.reposeek.project.search_github", new_callable=AsyncMock, return_value=Ok(value=results)),
+            patch("core.reposeek.project.score_results", return_value=results),
         ):
             client = TestClient(_make_test_app())
             response = client.get("/api/reposeek/scan", params={"project": "my-project"})
@@ -793,9 +797,9 @@ class TestRouter:
         ]
 
         with (
-            patch("core.reposeek.router._load_profile_from_memory", return_value=profile),
-            patch("core.reposeek.router.search_github", new_callable=AsyncMock, return_value=Ok(value=results)),
-            patch("core.reposeek.router.score_results", return_value=results),
+            patch("core.reposeek.project._load_profile_from_memory", return_value=profile),
+            patch("core.reposeek.project.search_github", new_callable=AsyncMock, return_value=Ok(value=results)),
+            patch("core.reposeek.project.score_results", return_value=results),
         ):
             client = TestClient(_make_test_app())
             client.post("/api/reposeek/my-project/exclude", json={"url": "https://github.com/a/repo", "title": "a/repo"})
@@ -846,9 +850,9 @@ class TestItemScanEndpoint:
         without needing 1-2 real item-scan round trips first."""
         results = results if results is not None else [_make_result(title="target/repo", url="https://github.com/target/repo")]
         with (
-            patch("core.reposeek.router._load_profile_from_memory", return_value={"tech_stack": [], "description": "x", "patterns": []}),
-            patch("core.reposeek.router.search_github", new_callable=AsyncMock, return_value=Ok(value=results)),
-            patch("core.reposeek.router.score_results", return_value=results),
+            patch("core.reposeek.project._load_profile_from_memory", return_value={"tech_stack": [], "description": "x", "patterns": []}),
+            patch("core.reposeek.project.search_github", new_callable=AsyncMock, return_value=Ok(value=results)),
+            patch("core.reposeek.project.score_results", return_value=results),
         ):
             resp = client.get("/api/reposeek/scan", params={"project": project})
         batch_id = resp.json()["batch_id"]
@@ -1049,9 +1053,9 @@ class TestResearchItemEndpoint:
     def _seed_batch(self, client, project="my-project"):
         results = [_make_result(title="target/repo", url="https://github.com/target/repo")]
         with (
-            patch("core.reposeek.router._load_profile_from_memory", return_value={"tech_stack": [], "description": "x", "patterns": []}),
-            patch("core.reposeek.router.search_github", new_callable=AsyncMock, return_value=Ok(value=results)),
-            patch("core.reposeek.router.score_results", return_value=results),
+            patch("core.reposeek.project._load_profile_from_memory", return_value={"tech_stack": [], "description": "x", "patterns": []}),
+            patch("core.reposeek.project.search_github", new_callable=AsyncMock, return_value=Ok(value=results)),
+            patch("core.reposeek.project.score_results", return_value=results),
         ):
             resp = client.get("/api/reposeek/scan", params={"project": project})
         return resp.json()["batch_id"]
@@ -1134,9 +1138,9 @@ class TestBatchesAndExportEndpoints:
     def test_get_batch_detail(self):
         client = TestClient(_make_test_app())
         with (
-            patch("core.reposeek.router._load_profile_from_memory", return_value={"tech_stack": [], "description": "x", "patterns": []}),
-            patch("core.reposeek.router.search_github", new_callable=AsyncMock, return_value=Ok(value=[_make_result()])),
-            patch("core.reposeek.router.score_results", return_value=[_make_result()]),
+            patch("core.reposeek.project._load_profile_from_memory", return_value={"tech_stack": [], "description": "x", "patterns": []}),
+            patch("core.reposeek.project.search_github", new_callable=AsyncMock, return_value=Ok(value=[_make_result()])),
+            patch("core.reposeek.project.score_results", return_value=[_make_result()]),
         ):
             scan_resp = client.get("/api/reposeek/scan", params={"project": "my-project"})
         batch_id = scan_resp.json()["batch_id"]
@@ -1154,9 +1158,9 @@ class TestBatchesAndExportEndpoints:
     def test_export_json_default(self):
         client = TestClient(_make_test_app())
         with (
-            patch("core.reposeek.router._load_profile_from_memory", return_value={"tech_stack": [], "description": "x", "patterns": []}),
-            patch("core.reposeek.router.search_github", new_callable=AsyncMock, return_value=Ok(value=[_make_result()])),
-            patch("core.reposeek.router.score_results", return_value=[_make_result()]),
+            patch("core.reposeek.project._load_profile_from_memory", return_value={"tech_stack": [], "description": "x", "patterns": []}),
+            patch("core.reposeek.project.search_github", new_callable=AsyncMock, return_value=Ok(value=[_make_result()])),
+            patch("core.reposeek.project.score_results", return_value=[_make_result()]),
         ):
             client.get("/api/reposeek/scan", params={"project": "my-project"})
 
@@ -1169,9 +1173,9 @@ class TestBatchesAndExportEndpoints:
     def test_export_markdown(self):
         client = TestClient(_make_test_app())
         with (
-            patch("core.reposeek.router._load_profile_from_memory", return_value={"tech_stack": [], "description": "x", "patterns": []}),
-            patch("core.reposeek.router.search_github", new_callable=AsyncMock, return_value=Ok(value=[_make_result(title="a/repo")])),
-            patch("core.reposeek.router.score_results", return_value=[_make_result(title="a/repo")]),
+            patch("core.reposeek.project._load_profile_from_memory", return_value={"tech_stack": [], "description": "x", "patterns": []}),
+            patch("core.reposeek.project.search_github", new_callable=AsyncMock, return_value=Ok(value=[_make_result(title="a/repo")])),
+            patch("core.reposeek.project.score_results", return_value=[_make_result(title="a/repo")]),
         ):
             client.get("/api/reposeek/scan", params={"project": "my-project"})
 

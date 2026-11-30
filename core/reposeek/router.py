@@ -19,6 +19,13 @@ from core.reposeek.describe import scan_from_description
 from core.reposeek.filters import ResultFilters, apply_filters
 from core.reposeek.github_client import search_github
 from core.reposeek.models import RepoResult, SeekQuery
+from core.reposeek.project import scan_project
+from core.reposeek.saved import (
+    compute_next_run,
+    run_due_saved_searches,
+    run_saved_search,
+    validate_saved_search,
+)
 from core.reposeek.scoring import score_results
 from core.reposeek.seed import scan_from_seed
 from core.reposeek.storage import RepoSeekStore
@@ -30,7 +37,6 @@ logger = logging.getLogger("reposeek.router")
 router = APIRouter(prefix="/api/reposeek", tags=["reposeek"])
 
 _MAX_PROJECT_NAME_LEN = 64
-_README_MAX_LINES = 500
 _MAX_BATCH_RESULTS = 20
 _MAX_ITEM_SCANS_PER_BATCH = 3
 _MAX_SCAN_DEPTH = 2  # 0=initial, 1=first item-scan round, 2=second and final
@@ -75,6 +81,33 @@ class DescribeRequest(BaseModel):
     include_forks: bool = True
 
 
+class SavedSearchRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    mode: Literal["project", "seed", "describe"]
+    repo_url: str | None = Field(None, max_length=300)
+    description: str | None = Field(None, max_length=1000)
+    language: str | None = Field(None, max_length=50)
+    topics: list[str] = Field(default_factory=list)
+    enrich: bool = True
+    interval: Literal["manual", "daily", "weekly"] = "manual"
+    enabled: bool = True
+    min_stars: int = Field(0, ge=0)
+    pushed_within_days: int | None = Field(None, ge=1)
+    license_mode: Literal["any", "permissive", "no_copyleft", "same_as_seed"] = "any"
+    include_archived: bool = True
+    include_forks: bool = True
+
+
+class SavedSearchUpdate(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=100)
+    interval: Literal["manual", "daily", "weekly"] | None = None
+    enabled: bool | None = None
+
+
+class SavedRunRequest(BaseModel):
+    refresh: bool = False
+
+
 def _validate_project(name: str) -> str:
     """Validate and return the trimmed project name.
 
@@ -91,130 +124,10 @@ def _validate_project(name: str) -> str:
     return name
 
 
-def _load_profile_from_memory(project: str) -> dict | None:
-    """Read project data from Tropelex MemoryManager.
-
-    Returns the profile dict (tech_stack, description, patterns) or
-    None if the project has no meaningful memory data.
-    """
-    from core.memory.manager import MemoryManager
-
-    mm = MemoryManager()
-    memory = mm.get_project_memory(project)
-    # A newly-created empty memory has no real tech_stack or description
-    if memory.get("tech_stack") or memory.get("description"):
-        return {
-            "tech_stack": memory.get("tech_stack", []),
-            "description": memory.get("description", ""),
-            "patterns": memory.get("patterns", []),
-        }
-    return None
-
-
-async def _fetch_readme_as_profile(project: str) -> dict | None:
-    """Fall back to extracting a profile from the repo's README via GitHub API.
-
-    Returns a synthetic profile dict or None on failure.
-    """
-    import httpx
-
-    url = f"https://api.github.com/repos/{project}/readme"
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.get(
-                url,
-                headers={"Accept": "application/vnd.github.raw+json"},
-            )
-            if resp.status_code != 200:
-                return None
-            lines = resp.text.splitlines()[:_README_MAX_LINES]
-            text = "\n".join(lines)
-            return {
-                "tech_stack": [],
-                "description": text[:500],
-                "patterns": [],
-            }
-    except (httpx.ConnectError, httpx.TimeoutException):
-        return None
-
-
-async def _do_scan(project: str, filters: ResultFilters | None = None) -> dict:
-    """Core scan logic — load profile, search GitHub, score, return."""
-    filters = filters or ResultFilters()
-    profile = _load_profile_from_memory(project)
-    if not profile:
-        profile = await _fetch_readme_as_profile(project)
-    if not profile:
-        raise HTTPException(status_code=404, detail=f"Project '{project}' not found")
-
-    # If memory has tech_stack but no description, try to get one from the README
-    if not profile.get("description") and profile.get("tech_stack"):
-        readme_profile = await _fetch_readme_as_profile(project)
-        if readme_profile and readme_profile.get("description"):
-            profile["description"] = readme_profile["description"]
-
-    search_terms = _extract_search_terms(profile.get("description", ""))
-    tech_stack = profile.get("tech_stack", [])
-
-    # Build the search query: prefer description keywords, fall back to tech stack
-    if search_terms:
-        query_text = search_terms
-    elif tech_stack:
-        # Use the most distinctive tech items (skip very generic ones)
-        generic = {"python", "javascript", "html", "css", "sql"}
-        distinct = [t for t in tech_stack if t.lower() not in generic]
-        query_text = " ".join(distinct[:5]) if distinct else " ".join(tech_stack[:3])
-    else:
-        query_text = "AI tools"
-
-    query = SeekQuery(
-        query=query_text,
-        language=tech_stack[0] if tech_stack else None,
-        topics=tech_stack,
-    )
-
-    result = await search_github(query)
-    if isinstance(result, Err):
-        if result.code == "RATE_LIMITED":
-            raise HTTPException(
-                status_code=503,
-                detail="GitHub API rate limit exceeded",
-                headers={"Retry-After": "60"},
-            )
-        raise HTTPException(status_code=500, detail=result.error)
-
-    scored = score_results(result.value, profile)
-
-    # Exclude list applies to every scan, not just item-scans derived from a
-    # batch -- excluding a repo is meant to stop seeing it at all, not just
-    # in child batches.
-    store = RepoSeekStore()
-    excluded = store.excluded_urls(project)
-    allowed = apply_filters(
-        [r for r in scored if r.url not in excluded], filters
-    )
-    filtered = cluster_results(allowed[:_MAX_BATCH_RESULTS])
-
-    batch = {
-        "id": store.new_batch_id(),
-        "created_at": _now_iso(),
-        "depth": 0,
-        "parent_batch_id": None,
-        "source_item": None,
-        "filters": filters.to_dict(),
-        "query": query.to_dict(),
-        "results": [r.to_dict() for r in filtered],
-        "item_scans_used": 0,
-    }
-    store.add_batch(project, batch)
-
-    return {"batch_id": batch["id"], "depth": 0, "repos": batch["results"]}
-
-
 def _profile_from_repo_result(repo: RepoResult) -> dict:
-    """Build a profile dict (same shape _load_profile_from_memory returns)
-    directly from an already-fetched search result -- no README fetch
-    needed, the result already carries its own description."""
+    """Build a profile dict (same shape a project profile uses) directly
+    from an already-fetched search result -- no README fetch needed, the
+    result already carries its own description."""
     return {
         "tech_stack": [repo.language] if repo.language else [],
         "description": repo.description or "",
@@ -246,7 +159,10 @@ async def scan(
         include_archived=include_archived,
         include_forks=include_forks,
     )
-    return await _do_scan(project, filters)
+    result = await scan_project(project, filters)
+    if isinstance(result, Err):
+        _raise_scan_error(result)
+    return result.value
 
 
 _SEED_STATUS_BY_CODE = {
@@ -317,6 +233,137 @@ async def describe_scan(body: DescribeRequest):
             include_archived=body.include_archived,
             include_forks=body.include_forks,
         ),
+    )
+    if isinstance(result, Err):
+        _raise_scan_error(result)
+    return result.value
+
+
+def _saved_filters(body: SavedSearchRequest) -> dict:
+    return {
+        "min_stars": body.min_stars,
+        "pushed_within_days": body.pushed_within_days,
+        "license_mode": body.license_mode,
+        "include_archived": body.include_archived,
+        "include_forks": body.include_forks,
+    }
+
+
+@router.get("/{project}/saved")
+async def list_saved_searches(project: str):
+    """List this project's saved searches and their last-run status."""
+    project = _validate_project(project)
+    store = RepoSeekStore()
+    saved = store.list_saved(project)
+    return {"saved": saved, "count": len(saved)}
+
+
+@router.post("/{project}/saved")
+async def create_saved_search(project: str, body: SavedSearchRequest):
+    """Save a project/seed/describe search for manual or scheduled runs."""
+    project = _validate_project(project)
+    mode = body.mode
+    params: dict = {}
+    if mode == "seed":
+        params["repo_url"] = (body.repo_url or "").strip()
+    elif mode == "describe":
+        params["description"] = (body.description or "").strip()
+        params["language"] = (body.language or "").strip() or None
+        params["topics"] = [
+            topic.strip().lower().replace(" ", "-")
+            for topic in body.topics
+            if topic.strip()
+        ]
+
+    validation = validate_saved_search(mode, params)
+    if isinstance(validation, Err):
+        raise HTTPException(status_code=422, detail=validation.error)
+    if body.license_mode == "same_as_seed" and mode != "seed":
+        raise HTTPException(
+            status_code=422,
+            detail="same_as_seed license mode requires a seed search",
+        )
+
+    now = datetime.now(timezone.utc)
+    next_run = compute_next_run(body.interval, now)
+    store = RepoSeekStore()
+    saved = {
+        "id": store.new_saved_id(),
+        "name": body.name.strip(),
+        "mode": mode,
+        "params": params,
+        "enrich": body.enrich,
+        "interval": body.interval,
+        "enabled": body.enabled,
+        "filters": _saved_filters(body),
+        "created_at": now.isoformat(),
+        "last_run_at": None,
+        "last_batch_id": None,
+        "last_new_count": 0,
+        "last_status": None,
+        "last_error": None,
+        "next_run_at": next_run.isoformat() if next_run else None,
+    }
+    store.add_saved(project, saved)
+    return {"saved": saved, "count": len(store.list_saved(project))}
+
+
+@router.patch("/{project}/saved/{saved_id}")
+async def update_saved_search(project: str, saved_id: str, body: SavedSearchUpdate):
+    """Rename, enable/disable, or change a saved search's interval."""
+    project = _validate_project(project)
+    updates: dict = {}
+    if body.name is not None:
+        updates["name"] = body.name.strip()
+    if body.enabled is not None:
+        updates["enabled"] = body.enabled
+    if body.interval is not None:
+        updates["interval"] = body.interval
+        next_run = compute_next_run(body.interval)
+        updates["next_run_at"] = next_run.isoformat() if next_run else None
+
+    if not updates:
+        raise HTTPException(status_code=422, detail="No fields to update")
+
+    store = RepoSeekStore()
+    saved = store.update_saved(project, saved_id, updates)
+    if saved is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Saved search '{saved_id}' not found for project '{project}'",
+        )
+    return {"saved": saved}
+
+
+@router.delete("/{project}/saved/{saved_id}")
+async def delete_saved_search(project: str, saved_id: str):
+    """Delete a saved search. Existing batches are kept."""
+    project = _validate_project(project)
+    store = RepoSeekStore()
+    if not store.delete_saved(project, saved_id):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Saved search '{saved_id}' not found for project '{project}'",
+        )
+    return {"deleted": saved_id, "count": len(store.list_saved(project))}
+
+
+@router.post("/{project}/saved/run-due")
+async def run_due_for_project(project: str):
+    """Run every due saved search for this project (manual trigger)."""
+    project = _validate_project(project)
+    runs = await run_due_saved_searches(project=project)
+    return {"runs": runs, "count": len(runs)}
+
+
+@router.post("/{project}/saved/{saved_id}/run")
+async def run_saved_search_now(
+    project: str, saved_id: str, body: SavedRunRequest | None = None
+):
+    """Run a saved search immediately and report new results vs prior runs."""
+    project = _validate_project(project)
+    result = await run_saved_search(
+        project, saved_id, refresh=bool(body.refresh) if body else False
     )
     if isinstance(result, Err):
         _raise_scan_error(result)

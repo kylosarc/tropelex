@@ -2837,6 +2837,25 @@ void main() {
             <!-- Describe summary -->
             <div id="rs-describe-summary" class="hidden mb-4"></div>
 
+            <!-- Saved searches -->
+            <div class="glass-panel rounded-xl p-4 mb-4">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+                    <h3 class="text-xs font-mono uppercase tracking-wider text-outline flex items-center gap-2">
+                        <span class="material-symbols-outlined text-[16px]">bookmark</span>
+                        Saved searches
+                    </h3>
+                    <div class="flex items-center gap-2">
+                        <select id="rs-save-interval" class="bg-surface border border-glass-border rounded px-2.5 py-1.5 text-xs">
+                            <option value="manual">Manual</option>
+                            <option value="daily">Daily</option>
+                            <option value="weekly">Weekly</option>
+                        </select>
+                        <button id="rs-save-current-btn" class="px-3 py-1.5 rounded-lg border border-accent-lavender/30 text-accent-lavender font-mono text-xs hover:bg-accent-lavender/10 transition-all cursor-pointer">Save current</button>
+                    </div>
+                </div>
+                <div id="rs-saved-list" class="space-y-2 text-xs text-outline font-mono">No saved searches yet.</div>
+            </div>
+
             <!-- Lineage breadcrumb -- which batch a batch was derived from -->
             <div id="rs-lineage" class="hidden mb-4 text-xs font-mono text-outline flex items-center gap-1.5 flex-wrap"></div>
 

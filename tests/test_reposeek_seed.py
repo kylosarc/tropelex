@@ -133,6 +133,7 @@ def _isolated_store(store, cache):
     with (
         patch("core.reposeek.seed.RepoSeekStore", return_value=store),
         patch("core.reposeek.router.RepoSeekStore", return_value=store),
+        patch("core.reposeek.project.RepoSeekStore", return_value=store),
         patch("core.reposeek.seed.RepoSeekCache", return_value=cache),
     ):
         yield
@@ -1519,15 +1520,15 @@ class TestSeedEndpoint:
 
         with (
             patch(
-                "core.reposeek.router._load_profile_from_memory",
+                "core.reposeek.project._load_profile_from_memory",
                 return_value={"tech_stack": ["Python"], "description": "x", "patterns": []},
             ),
             patch(
-                "core.reposeek.router.search_github",
+                "core.reposeek.project.search_github",
                 new_callable=AsyncMock,
                 return_value=Ok(value=results),
             ),
-            patch("core.reposeek.router.score_results", return_value=results),
+            patch("core.reposeek.project.score_results", return_value=results),
         ):
             client = TestClient(_make_test_app())
             response = client.get(

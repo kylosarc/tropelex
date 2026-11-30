@@ -434,6 +434,8 @@ Fingerprints, candidate evidence, and READMEs are cached for 24 hours under `mem
 
 **Describe search:** skip both the project profile and the seed repo — type what you want to build, with optional language/topics. Queries are generated from the description, then candidates are ranked by IDF-weighted README coverage of the description's distinctive vocabulary. That handles the short-query-vs-long-README mismatch that makes plain cosine similarity useless, without an embedding API.
 
+**Saved searches:** save any project, seed, or describe search with its filters and a `manual`/`daily`/`weekly` interval. Every run appends a batch tagged with the saved-search id and reports `new_count`/`new_repos` relative to all previous runs of that same search. The background scheduler checks due searches every `REPOSEK_SAVED_TICK_INTERVAL` seconds (default 300; set to 0 to disable), and `POST /{project}/saved/run-due` runs them on demand. Scheduled and manual runs share a lock, so the same scan cannot execute twice concurrently.
+
 Each result has three actions:
 
 - **Scan Item**: profiles the result as if it were its own project and searches from there, forming a lineage tree (shown as a breadcrumb above the table). Bounded on purpose —> at most 3 drill-downs per batch, at most 2 rounds deep —> after which the tree is terminal. A search that turns up nothing new (everything found was already excluded, or already in the batch it was derived from) is a normal stopping point, not an error.
@@ -618,6 +620,12 @@ The server exposes a REST API at `http://localhost:8766/api/`:
 | GET | `/api/reposeek/scan?project=` | Scan for repos similar to a project's own profile; supports `min_stars`, `pushed_within_days`, `license_mode`, `include_archived`, `include_forks`; persists a new depth-0 batch |
 | POST | `/api/reposeek/describe` | Find repos from a free-text description, with optional `language`/`topics`; README-coverage ranking; same filters as `/scan`; persists a new depth-0 batch |
 | POST | `/api/reposeek/seed` | Scan from a seed repo URL — fingerprint (languages/topics/README/manifests/file tree/license), dependency + README + shape enrichment, explainable scoring, duplicate clustering; supports the same filters plus `same_as_seed` license mode; persists a new depth-0 batch. `enrich` defaults true; `refresh` bypasses the 24h cache |
+| GET | `/api/reposeek/{project}/saved` | List saved searches with last-run status, next run, and new-result count |
+| POST | `/api/reposeek/{project}/saved` | Save a project/seed/describe search with filters and a `manual`/`daily`/`weekly` interval |
+| PATCH | `/api/reposeek/{project}/saved/{saved_id}` | Rename, pause/resume, or change a saved search's interval |
+| DELETE | `/api/reposeek/{project}/saved/{saved_id}` | Delete a saved search (its batches are kept) |
+| POST | `/api/reposeek/{project}/saved/{saved_id}/run` | Run one saved search now; returns `new_count`/`new_repos` vs prior runs |
+| POST | `/api/reposeek/{project}/saved/run-due` | Run every due saved search for this project |
 | POST | `/api/reposeek/{project}/batches/{batch_id}/items/scan` | "Scan Item" —> profile one result as its own project, search from it, persist a child batch |
 | POST | `/api/reposeek/{project}/exclude` | Permanently exclude a repo from future scans |
 | DELETE | `/api/reposeek/{project}/exclude?url=` | Undo an exclude |
@@ -1052,6 +1060,8 @@ Tropelex/
 │   │   ├── filters.py       # License/recency/stars/archived/fork result filters
 │   │   ├── cache.py         # 24h TTL cache for fingerprints, evidence, READMEs
 │   │   ├── describe.py      # Free-text description scan pipeline
+│   │   ├── project.py       # Project-profile scan (shared by router + scheduler)
+│   │   ├── saved.py         # Saved searches, schedules, new-result diffs
 │   │   ├── urls.py          # Canonical repo-URL comparisons
 │   │   ├── clustering.py    # Near-duplicate annotation (duplicate_of/cluster_size)
 │   │   ├── seed.py          # Seed scan pipeline (fingerprint → search → score → batch)

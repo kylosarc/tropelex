@@ -27,6 +27,17 @@
     return div.innerHTML;
   }
 
+  /** Escape a value for use inside an HTML attribute. */
+  function escapeAttr(str) {
+    return escapeHtml(str).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function formatSavedTime(value) {
+    if (!value) return 'never';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+  }
+
   /** Format a number with locale separators (e.g. 1234 → "1,234"). */
   function formatNumber(n) {
     if (n == null) return '—';
@@ -152,6 +163,175 @@
       <span class="text-xs font-mono uppercase tracking-wider text-outline">Description search</span>
       ${chips.join('')}
     </div>`;
+  }
+
+  /** Render the saved-search list. */
+  function renderSavedSearches(items) {
+    const el = document.getElementById('rs-saved-list');
+    if (!el) return;
+    if (!Array.isArray(items) || items.length === 0) {
+      el.innerHTML = '<p class="text-outline/70">No saved searches yet. Run a scan, choose an interval, then save it.</p>';
+      return;
+    }
+
+    el.innerHTML = items.map((item) => {
+      const id = escapeAttr(item.id || '');
+      const name = escapeHtml(item.name || 'untitled');
+      const nameAttr = escapeAttr(item.name || 'untitled');
+      const mode = escapeHtml(item.mode || 'project');
+      const interval = escapeHtml(item.interval || 'manual');
+      const last = item.last_run_at ? `last run ${escapeHtml(formatSavedTime(item.last_run_at))}` : 'never run';
+      const newCount = Number(item.last_new_count || 0);
+      const newText = newCount > 0 ? ` · ${newCount} new` : '';
+      const next = item.next_run_at ? ` · next ${escapeHtml(formatSavedTime(item.next_run_at))}` : '';
+      const disabled = item.enabled === false ? ' · paused' : '';
+      const status = item.last_status === 'error' ? ' · <span class="text-red-400">error</span>' : '';
+      return `<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg border border-glass-border/70">
+        <div class="min-w-0">
+          <div class="text-on-surface text-xs font-mono truncate">${name} <span class="text-outline">(${mode} · ${interval})</span></div>
+          <div class="text-[11px] text-outline/70 mt-0.5">${last}${newText}${next}${disabled}${status}</div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button class="rs-saved-run-btn px-2 py-1 rounded border border-accent-lime/30 text-accent-lime text-[11px] hover:bg-accent-lime/10 cursor-pointer" data-id="${id}" data-name="${nameAttr}">Run now</button>
+          <button class="rs-saved-delete-btn px-2 py-1 rounded border border-red-400/30 text-red-400 text-[11px] hover:bg-red-400/10 cursor-pointer" data-id="${id}">Delete</button>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  async function loadSavedSearches() {
+    const project = getProject();
+    if (!project) return;
+    try {
+      const res = await fetch(`/api/reposeek/${encodeURIComponent(project)}/saved`);
+      if (!res.ok) return;
+      const data = await res.json();
+      renderSavedSearches(data.saved || []);
+    } catch (_) {
+      /* saved searches are optional; keep the panel quiet on failure */
+    }
+  }
+
+  async function saveCurrentSearch() {
+    const project = getProject();
+    if (!project) {
+      renderError('No project selected. Select a project in the Memory tab first.');
+      return;
+    }
+    if (!currentBatch) {
+      renderError('Run a scan first, then save it.');
+      return;
+    }
+
+    let mode = 'project';
+    const params = {};
+    let defaultName = `${project} similar repos`;
+    if (currentBatch.seed && currentBatch.seed.repo) {
+      mode = 'seed';
+      params.repo_url = `https://github.com/${currentBatch.seed.repo}`;
+      defaultName = `Like ${currentBatch.seed.repo}`;
+    } else if (currentBatch.describe && currentBatch.describe.description) {
+      mode = 'describe';
+      params.description = currentBatch.describe.description;
+      params.language = currentBatch.describe.language || null;
+      params.topics = currentBatch.describe.topics || [];
+      defaultName = currentBatch.describe.description.slice(0, 50);
+    }
+
+    const name = (window.prompt('Name this saved search', defaultName) || '').trim();
+    if (!name) return;
+    const interval = document.getElementById('rs-save-interval')?.value || 'manual';
+    const filters = currentBatch.filters || getFilters();
+    if (mode !== 'seed' && filters.license_mode === 'same_as_seed') {
+      if (typeof showToast === 'function') showToast('Same-as-seed filtering requires a seed search.');
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/reposeek/${encodeURIComponent(project)}/saved`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, mode, interval, ...params, ...filters }),
+      });
+      if (!res.ok) {
+        const detail = await extractErrorDetail(res);
+        if (typeof showToast === 'function') showToast(`Save failed: ${detail}`);
+        return;
+      }
+      if (typeof showToast === 'function') showToast(`Saved “${name}”`);
+      await loadSavedSearches();
+    } catch (err) {
+      if (typeof showToast === 'function') showToast(`Network error: ${err.message}`);
+    }
+  }
+
+  async function runSavedSearchNow(savedId, name) {
+    const project = getProject();
+    if (!project) {
+      renderError('No project selected. Select a project in the Memory tab first.');
+      return;
+    }
+
+    clearState();
+    setLoading(true);
+
+    try {
+      const res = await fetch(
+        `/api/reposeek/${encodeURIComponent(project)}/saved/${encodeURIComponent(savedId)}/run`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            refresh: !!document.getElementById('rs-seed-refresh')?.checked,
+          }),
+        }
+      );
+      if (!res.ok) {
+        const detail = await extractErrorDetail(res);
+        renderError(apiErrorMessage(res, detail));
+        return;
+      }
+
+      const data = await res.json();
+      const batch = data.batch || {};
+      currentBatch = {
+        ...batch,
+        batch_id: data.batch_id,
+        repos: data.repos || batch.results || [],
+      };
+      breadcrumbTrail = [{ label: `saved: ${name}`, batchId: null }];
+      renderLineage();
+      renderResults(currentBatch);
+      if (typeof showToast === 'function') {
+        showToast(data.new_count > 0 ? `${data.new_count} new result${data.new_count === 1 ? '' : 's'}` : 'No new results');
+      }
+      await loadSavedSearches();
+    } catch (err) {
+      renderError(`Network error: ${err.message || 'Could not reach the server.'}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function deleteSavedSearch(savedId) {
+    const project = getProject();
+    if (!project) return;
+    if (!window.confirm('Delete this saved search? Existing batches are kept.')) return;
+
+    try {
+      const res = await fetch(
+        `/api/reposeek/${encodeURIComponent(project)}/saved/${encodeURIComponent(savedId)}`,
+        { method: 'DELETE' }
+      );
+      if (!res.ok) {
+        const detail = await extractErrorDetail(res);
+        if (typeof showToast === 'function') showToast(`Delete failed: ${detail}`);
+        return;
+      }
+      await loadSavedSearches();
+    } catch (err) {
+      if (typeof showToast === 'function') showToast(`Network error: ${err.message}`);
+    }
   }
 
   /** Render the lineage breadcrumb strip above the results table. */
@@ -811,6 +991,22 @@
     if (copyMdBtn) copyMdBtn.addEventListener('click', copyCurrentBatchAsMarkdown);
     const exportAllBtn = document.getElementById('rs-export-all-btn');
     if (exportAllBtn) exportAllBtn.addEventListener('click', exportAll);
+
+    const saveCurrentBtn = document.getElementById('rs-save-current-btn');
+    if (saveCurrentBtn) saveCurrentBtn.addEventListener('click', saveCurrentSearch);
+    const savedList = document.getElementById('rs-saved-list');
+    if (savedList) {
+      savedList.addEventListener('click', (e) => {
+        const runBtn = e.target.closest('.rs-saved-run-btn');
+        if (runBtn) {
+          runSavedSearchNow(runBtn.dataset.id, runBtn.dataset.name);
+          return;
+        }
+        const deleteBtn = e.target.closest('.rs-saved-delete-btn');
+        if (deleteBtn) deleteSavedSearch(deleteBtn.dataset.id);
+      });
+    }
+    loadSavedSearches();
   }
 
   if (document.readyState === 'loading') {

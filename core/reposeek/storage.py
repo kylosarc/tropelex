@@ -48,11 +48,11 @@ class RepoSeekStore:
                     return json.load(fh)
             except json.JSONDecodeError as exc:
                 logger.error("Corrupt reposeek file %s: %s", f, exc)
-                return {"project": project, "batches": [], "excluded": [], "created": _now()}
+                return {"project": project, "batches": [], "excluded": [], "saved": [], "created": _now()}
             except OSError as exc:
                 logger.error("Failed to read reposeek file %s: %s", f, exc)
-                return {"project": project, "batches": [], "excluded": [], "created": _now()}
-        return {"project": project, "batches": [], "excluded": [], "created": _now()}
+                return {"project": project, "batches": [], "excluded": [], "saved": [], "created": _now()}
+        return {"project": project, "batches": [], "excluded": [], "saved": [], "created": _now()}
 
     def _save(self, project: str, data: dict[str, Any]) -> None:
         try:
@@ -80,6 +80,18 @@ class RepoSeekStore:
 
     def list_batches(self, project: str) -> list[dict[str, Any]]:
         return self._load(project).get("batches", [])
+
+    def update_batch(
+        self, project: str, batch_id: str, updates: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Apply metadata updates to a persisted batch (saved-search runs)."""
+        data = self._load(project)
+        for batch in data.get("batches", []):
+            if batch.get("id") == batch_id:
+                batch.update(updates)
+                self._save(project, data)
+                return batch
+        return None
 
     def bump_item_scans_used(self, project: str, batch_id: str) -> None:
         """Increment a batch's item_scans_used counter in place. Caller is
@@ -118,3 +130,68 @@ class RepoSeekStore:
     def excluded_urls(self, project: str) -> set[str]:
         """Convenience: just the URL set, for filtering search results."""
         return {e.get("url") for e in self.exclude_list(project) if e.get("url")}
+
+    # ── Saved searches ───────────────────────────────────────────────────
+
+    def new_saved_id(self) -> str:
+        return uuid.uuid4().hex[:8]
+
+    def add_saved(self, project: str, saved: dict[str, Any]) -> None:
+        data = self._load(project)
+        data.setdefault("saved", []).append(saved)
+        self._save(project, data)
+
+    def list_saved(self, project: str) -> list[dict[str, Any]]:
+        return self._load(project).get("saved", [])
+
+    def get_saved(self, project: str, saved_id: str) -> dict[str, Any] | None:
+        for saved in self.list_saved(project):
+            if saved.get("id") == saved_id:
+                return saved
+        return None
+
+    def delete_saved(self, project: str, saved_id: str) -> bool:
+        data = self._load(project)
+        saved = data.get("saved", [])
+        remaining = [item for item in saved if item.get("id") != saved_id]
+        if len(remaining) == len(saved):
+            return False
+        data["saved"] = remaining
+        self._save(project, data)
+        return True
+
+    def update_saved(
+        self, project: str, saved_id: str, updates: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        data = self._load(project)
+        for saved in data.get("saved", []):
+            if saved.get("id") == saved_id:
+                saved.update(updates)
+                self._save(project, data)
+                return saved
+        return None
+
+    def saved_batches(self, project: str, saved_id: str) -> list[dict[str, Any]]:
+        return [
+            batch
+            for batch in self.list_batches(project)
+            if batch.get("saved_search_id") == saved_id
+        ]
+
+    def all_saved_searches(self) -> list[dict[str, Any]]:
+        """Every saved search across projects, with its project name attached."""
+        results: list[dict[str, Any]] = []
+        for path in sorted(self.reposeek_dir.glob("*.json")):
+            try:
+                with open(path) as handle:
+                    data = json.load(handle)
+            except (OSError, json.JSONDecodeError) as exc:
+                logger.error("Failed to read saved searches from %s: %s", path, exc)
+                continue
+            if not isinstance(data, dict):
+                continue
+            project = data.get("project") or path.stem
+            for saved in data.get("saved", []):
+                if isinstance(saved, dict):
+                    results.append({"project": project, **saved})
+        return results
