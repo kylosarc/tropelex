@@ -178,17 +178,22 @@ Key privacy guarantees:
 
 ### <a id="how-does-project-isolation-work-and-how-does-soft-deletetrash-retention-work"></a>How does project isolation work, and how does soft-delete/trash retention work?
 
-Each project in Tropelex is completely isolated in its own dedicated JSON memory file (`memory/<project>.json`), preventing cross-contamination between unrelated codebases.
+Each project in Tropelex is isolated in its own dedicated JSON memory file (`memory/<project-key>.json`). Identity comes from the registered checkout path, not the directory basename, so two repos with the same name cannot share memory and directory casing does not split a project.
 
 <details>
 <summary>🔍 <b>Expand full answer</b></summary>
 <br>
 
 Key project lifecycle features:
-1. **Isolated Namespaces:** Decisions, sessions, goals, and agent budgets in project `Alpha` cannot leak into or overwrite project `Beta`.
-2. **Soft-Delete Safety:** When a project is deleted via the API (`DELETE /api/memory/{project}`), it is moved into `memory/.trash/<project>.json` rather than immediately unlinked from disk.
-3. **30-Day Trash Retention:** Deleted projects in `.trash/` remain restorable for 30 days. Projects older than 30 days are automatically purged during periodic maintenance ticks.
-4. **Controlled Cross-Pollination:** To intentionally share architectural patterns between projects, Tropelex uses the explicit Cross-Pollination endpoint (`GET /api/memory/{project}/cross-pollinate`), which searches other projects for matching embeddings without merging raw memory stores.
+1. **Path-Based Identity:** The OpenCode plugin, startup hook, CLI, and UI register the repo path (`POST /api/projects/register`) and receive a stable lowercase key. A basename collision gets a short path-hash suffix (`backend-7f3a2c`); the display name and repo path are shown in the UI so checkouts remain distinguishable. `TROPELEX_PROJECT` still overrides this when needed.
+2. **Isolated Namespaces:** Decisions, sessions, goals, and agent budgets in project `Alpha` cannot leak into or overwrite project `Beta`. Doc Mining and Git summary no longer fall back to Tropelex's own repo, and Git sync refuses a repo already bound to a different project unless `force=true`.
+3. **One Active Project in the UI:** Every dashboard project selector is synchronized; changing one switches the active project, so a panel cannot display project `Beta` while an action writes to project `Alpha`.
+4. **Soft-Delete Safety:** `DELETE /api/memory/{project}` moves the project and its agent-skills, prompt-genealogy, prefetch, RepoSeek, and replay sidecars into `memory/.trash/` rather than unlinking them. Legacy case variants are matched case-insensitively.
+5. **30-Day Trash Retention:** Deleted projects remain restorable for 30 days and are purged during periodic maintenance.
+6. **Test Isolation:** `TROPELEX_DATA_DIR` redirects every memory-adjacent store; the test suite points it at a session temp directory so test projects never appear in the live dashboard.
+7. **Controlled Cross-Pollination:** To intentionally share architectural patterns, use `GET /api/memory/{project}/cross-pollinate`, which searches other projects without merging raw memory stores.
+
+Existing data can be migrated reversibly with `python scripts/migrate_project_identity.py` (dry-run) and `--execute --prune-test-artifacts` (apply). Superseded files move to `memory/.trash/`, never deleted.
 </details>
 
 ---

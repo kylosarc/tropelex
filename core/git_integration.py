@@ -8,9 +8,11 @@ import json
 import logging
 import re
 import subprocess
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from core.project_identity import canonical_project_name
+from core.result import Ok
 
 logger = logging.getLogger("tropelex.git")
 
@@ -629,6 +631,11 @@ def get_deep_repo_summary(repo_path: str, max_commits: int = 15) -> dict[str, An
     }
 
 
+def _canonical_key(name: str) -> str:
+    canonical = canonical_project_name(name)
+    return canonical.value if isinstance(canonical, Ok) else (name or "").lower()
+
+
 async def sync_repo_to_memory(
     repo_path: str, project_name: str, memory_manager, force: bool = False
 ) -> dict[str, Any]:
@@ -665,6 +672,32 @@ async def sync_repo_to_memory(
             "previous_repo": existing_fingerprint,
             "current_repo": fingerprint,
         }
+
+    # A repo may belong to only one project. Without this, syncing repo A
+    # while project B is selected silently mixes A's commits into B's
+    # memory on the first sync (before B has a fingerprint to compare).
+    if fingerprint and not force:
+        target_key = _canonical_key(project_name)
+        list_projects = getattr(memory_manager, "list_projects", None)
+        for other in list_projects() if callable(list_projects) else []:
+            if _canonical_key(other) == target_key:
+                continue
+            try:
+                other_memory = memory_manager.get_project_memory(other)
+            except (OSError, ValueError):
+                continue
+            if other_memory.get("git_repo_fingerprint") == fingerprint:
+                return {
+                    "synced": False,
+                    "repo_conflict": True,
+                    "error": (
+                        f"Repository is already synced to project '{other}'. "
+                        "Use that project, or pass force=true if you really "
+                        "intend to bind the same repo to two projects."
+                    ),
+                    "conflicting_project": other,
+                    "current_repo": fingerprint,
+                }
 
     commits = get_recent_commits(repo_path, 50)
     shallow_decisions = extract_decisions_from_commits(commits)

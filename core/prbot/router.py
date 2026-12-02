@@ -33,7 +33,7 @@ def _get_memory_manager() -> MemoryManager:
     """Lazy-initialized MemoryManager singleton."""
     global _mm
     if _mm is None:
-        _mm = MemoryManager(str(BASE_DIR))
+        _mm = MemoryManager()
     return _mm
 
 

@@ -9,16 +9,26 @@ multiple agents write to the same project memory simultaneously.
 import fcntl
 import json
 import logging
-import re
+import os
+import shutil
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger("tropelex.memory")
+from core.paths import data_root
+from core.project_identity import (
+    case_variants,
+    display_name,
+    group_project_files,
+)
+from core.project_merge import merge_project_documents
+from core.project_registry import list_projects as registry_projects
+from core.project_registry import resolve_project_key
+from core.result import Err
 
-_SAFE_NAME = re.compile(r"^[a-zA-Z0-9_\-]+$")
+logger = logging.getLogger("tropelex.memory")
 
 
 def _now() -> str:
@@ -56,20 +66,78 @@ def _write_lock(path: Path):
 class MemoryManager:
     def __init__(self, base_path: str | None = None):
         if base_path is None:
-            base_path = str(Path(__file__).parent.parent.parent)
+            base_path = str(data_root())
         self.base_path = Path(base_path)
         self.memory_dir = self.base_path / "memory"
         self.memory_dir.mkdir(parents=True, exist_ok=True)
 
+    def _resolve_key(self, project_name: str) -> str:
+        result = resolve_project_key(project_name, base_path=str(self.base_path))
+        if isinstance(result, Err):
+            # Ambiguous display names must not silently pick a project.
+            raise ValueError(result.error)
+        return result.value
+
     def _safe_path(self, project_name: str) -> Path:
         """Resolve path and guard against directory traversal."""
-        name = Path(project_name).name
-        if not name or not _SAFE_NAME.match(name):
-            raise ValueError(f"Invalid project name: {project_name!r}")
+        name = self._resolve_key(project_name)
         return self.memory_dir / f"{name}.json"
 
+    def _write_canonical(self, key: str, memory: dict[str, Any]) -> None:
+        path = self.memory_dir / f"{key}.json"
+        temp = path.with_suffix(".tmp")
+        with open(temp, "w") as handle:
+            json.dump(memory, handle, indent=2)
+        os.replace(temp, path)
+
+    def _ensure_canonical(self, key: str) -> None:
+        """Merge legacy case variants into ``{key}.json``, reversibly.
+
+        The first access after an identity change should not keep reading a
+        different-case file while writes go to the canonical one. Legacy
+        files move to ``memory/.trash/project-identity-<date>/``.
+        """
+        variants = case_variants(self.memory_dir, key)
+        canonical_path = self.memory_dir / f"{key}.json"
+        if not variants and canonical_path.exists():
+            return
+        if not variants:
+            return
+
+        documents = [data for path, data in variants if path != canonical_path]
+        if canonical_path.exists():
+            try:
+                documents.append(json.loads(canonical_path.read_text()))
+            except (OSError, json.JSONDecodeError):
+                pass
+        if not documents:
+            return
+
+        merged = merge_project_documents(documents, key)
+        sources = [path.name for path, _data in variants if path != canonical_path]
+        if canonical_path.exists():
+            sources.append(canonical_path.name)
+        merged["merged_from"] = sorted(set(sources))
+        self._write_canonical(key, merged)
+
+        dest = (
+            self.memory_dir
+            / ".trash"
+            / f"project-identity-{datetime.now(timezone.utc).strftime('%Y-%m-%d')}"
+        )
+        dest.mkdir(parents=True, exist_ok=True)
+        for path, _data in variants:
+            if path == canonical_path:
+                continue
+            try:
+                shutil.move(str(path), str(dest / f"{path.name}-{uuid.uuid4().hex[:8]}"))
+            except OSError as exc:
+                logger.warning("Could not move legacy project file %s: %s", path, exc)
+
     def get_project_memory(self, project_name: str) -> dict[str, Any]:
-        memory_file = self._safe_path(project_name)
+        key = self._resolve_key(project_name)
+        self._ensure_canonical(key)
+        memory_file = self.memory_dir / f"{key}.json"
         if memory_file.exists():
             try:
                 with _read_lock(memory_file) as fh:
@@ -81,9 +149,9 @@ class MemoryManager:
                 logger.error("Failed to read %s: %s", memory_file, exc)
                 raise
             if self._backfill_decision_ids(memory):
-                self.save_project_memory(project_name, memory)
+                self.save_project_memory(key, memory)
             return memory
-        return self._create_empty_project_memory(project_name)
+        return self._create_empty_project_memory(project_name.strip() or key)
 
     @staticmethod
     def _backfill_decision_ids(memory: dict[str, Any]) -> bool:
@@ -108,7 +176,9 @@ class MemoryManager:
         return changed
 
     def save_project_memory(self, project_name: str, memory: dict[str, Any]) -> None:
-        memory_file = self._safe_path(project_name)
+        key = self._resolve_key(project_name)
+        self._ensure_canonical(key)
+        memory_file = self.memory_dir / f"{key}.json"
         try:
             with _write_lock(memory_file) as fh:
                 fh.seek(0)
@@ -124,7 +194,9 @@ class MemoryManager:
         The mutator receives the memory dict and should modify it in place.
         Returns the modified memory.
         """
-        memory_file = self._safe_path(project_name)
+        key = self._resolve_key(project_name)
+        self._ensure_canonical(key)
+        memory_file = self.memory_dir / f"{key}.json"
         with _write_lock(memory_file) as fh:
             fh.seek(0)
             try:
@@ -200,8 +272,35 @@ class MemoryManager:
         return "".join(lines)
 
     def list_projects(self) -> list[str]:
-        """List projects, excluding the tropebook subdirectory files."""
-        return [f.stem for f in self.memory_dir.glob("*.json") if f.is_file()]
+        """List real project keys, excluding internal state and case duplicates."""
+        records = registry_projects(str(self.base_path))
+        keys = {record["key"] for record in records if record.get("key")}
+        keys.update(group_project_files(self.memory_dir).keys())
+        return sorted(keys)
+
+    def list_project_records(self) -> list[dict[str, Any]]:
+        """Project keys plus display names and repo paths for the UI."""
+        records = registry_projects(str(self.base_path))
+        output: dict[str, dict[str, Any]] = {
+            record["key"]: {
+                "name": record.get("key"),
+                "display_name": record.get("display_name") or record.get("key"),
+                "repo_path": record.get("repo_path"),
+            }
+            for record in records
+            if record.get("key")
+        }
+
+        for canonical, files in group_project_files(self.memory_dir).items():
+            if canonical in output:
+                continue
+            data = max(files, key=lambda item: len(item[1].get("decisions", [])))[1]
+            output[canonical] = {
+                "name": canonical,
+                "display_name": display_name(files, canonical),
+                "repo_path": data.get("repo_path"),
+            }
+        return sorted(output.values(), key=lambda record: record["display_name"])
 
     def _create_empty_project_memory(self, project_name: str) -> dict[str, Any]:
         return {

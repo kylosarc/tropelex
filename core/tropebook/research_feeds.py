@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
+from core.paths import data_root
 
 logger = logging.getLogger("tropelex.feeds")
 
@@ -135,7 +136,7 @@ class ResearchFeedManager:
     def __init__(self, storage_path: str = "memory/"):
         self.storage_path = Path(storage_path)
         if not self.storage_path.is_absolute():
-            self.storage_path = Path(__file__).parent.parent.parent / self.storage_path
+            self.storage_path = data_root() / self.storage_path
         self.storage_path.mkdir(parents=True, exist_ok=True)
         self.feeds_file = self.storage_path / "research_feeds.json"
         self.runs_file = self.storage_path / "research_feeds_runs.json"

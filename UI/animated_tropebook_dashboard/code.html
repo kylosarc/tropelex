@@ -5237,13 +5237,33 @@ async function loadImpact() {
 // Wire health/impact refresh buttons
 document.getElementById('btn-refresh-health')?.addEventListener('click', loadHealth);
 document.getElementById('btn-refresh-impact')?.addEventListener('click', loadImpact);
-document.getElementById('health-project-select')?.addEventListener('change', loadHealth);
-document.getElementById('impact-project-select')?.addEventListener('change', loadImpact);
+document.getElementById('health-project-select')?.addEventListener('change', async (e) => {
+    await selectProject(e.target.value);
+    await loadHealth();
+});
+document.getElementById('impact-project-select')?.addEventListener('change', async (e) => {
+    await selectProject(e.target.value);
+    await loadImpact();
+});
 
 // ==================== PHASE 3: GHOST DECISIONS ====================
 
 function getCurrentProject() {
     return state.currentProject || '';
+}
+
+const PROJECT_SELECT_IDS = [
+    'global-project-select', 'project-select', 'insights-project-select',
+    'health-project-select', 'impact-project-select', 'ghost-project-select',
+    'explain-project-select', 'handoff-project-select', 'lineage-project-select',
+    'quick-capture-project', 'pipeline-project'
+];
+
+function syncProjectSelectors(project) {
+    PROJECT_SELECT_IDS.forEach(id => {
+        const el = document.getElementById(id);
+        if (el && el.value !== project) el.value = project;
+    });
 }
 
 function syncGhostProject() {
@@ -5300,7 +5320,9 @@ function renderGitLightSummary(el, data) {
     const decisions = data.decisions || [];
     const sourceNote = data.repo_path_source === 'project_repo'
         ? `Auto-loaded from ${escapeHtml(state.currentProject)}'s own synced repo`
-        : `No repo synced for ${escapeHtml(state.currentProject)} -- showing this Tropelex install's own repo instead. Sync ${escapeHtml(state.currentProject)}'s repo path below to fix this.`;
+        : data.repo_path_source === 'explicit'
+            ? 'Using the explicit repo path you entered'
+            : `No repo synced for ${escapeHtml(state.currentProject)} — sync a repo path below.`;
     el.innerHTML = `
         <div class="flex items-center gap-3 mb-3 flex-wrap">
             <span class="text-xs px-2 py-1 rounded bg-accent-lavender/20 text-accent-lavender">${escapeHtml(data.branch || 'unknown')}</span>
@@ -5371,7 +5393,10 @@ async function loadGhostDecisions() {
 }
 
 document.getElementById('btn-scan-ghost')?.addEventListener('click', loadGhostDecisions);
-document.getElementById('ghost-project-select')?.addEventListener('change', loadGhostDecisions);
+document.getElementById('ghost-project-select')?.addEventListener('change', async (e) => {
+    await selectProject(e.target.value);
+    await loadGhostDecisions();
+});
 
 // ==================== FRICTION MINING ====================
 
@@ -5847,7 +5872,8 @@ document.getElementById('btn-ask-why')?.addEventListener('click', askWhy);
 document.getElementById('explain-question')?.addEventListener('keydown', e => {
     if (e.key === 'Enter') askWhy();
 });
-document.getElementById('explain-project-select')?.addEventListener('change', () => {
+document.getElementById('explain-project-select')?.addEventListener('change', async (e) => {
+    await selectProject(e.target.value);
     document.getElementById('explain-results').innerHTML = '<p class="text-sm text-outline">Your answer and provenance will appear here.</p>';
 });
 
@@ -5925,7 +5951,8 @@ async function generateHandoff() {
 }
 
 document.getElementById('btn-generate-handoff')?.addEventListener('click', generateHandoff);
-document.getElementById('handoff-project-select')?.addEventListener('change', () => {
+document.getElementById('handoff-project-select')?.addEventListener('change', async (e) => {
+    await selectProject(e.target.value);
     document.getElementById('handoff-results').innerHTML = '<p class="text-sm text-outline">Select a role and click "Generate Packet" to create a context packet.</p>';
 });
 
@@ -6060,7 +6087,7 @@ function cmdkSearch(query) {
     if (!query) {
         // No query yet: show a default list rather than nothing.
         tabs = cmdkTabIndex.slice(0, 6);
-        projects = state.projects.slice(0, 5).map(p => ({ name: p.name || p }));
+        projects = state.projects.slice(0, 5).map(p => ({ name: p.name || p, label: p.display_name || p.name || p }));
     } else {
         tabs = cmdkTabIndex
             .map(item => ({ item, score: fuzzyScore(query, item.label) }))
@@ -7212,9 +7239,12 @@ function updateGlobalProjectSelector() {
     if (lineageSel) lineageSel.innerHTML = '<option value="">Select project...</option>';
     state.projects.forEach(proj => {
         const pName = proj.name || proj;
+        const display = proj.display_name || pName;
+        const label = proj.repo_path ? `${display} — ${proj.repo_path}` : display;
         const opt = document.createElement('option');
         opt.value = pName;
-        opt.textContent = pName;
+        opt.textContent = label;
+        opt.title = proj.repo_path || '';
         if (pName === state.currentProject) opt.selected = true;
         sel.appendChild(opt);
         const opt2 = opt.cloneNode(true);
@@ -7226,6 +7256,7 @@ function updateGlobalProjectSelector() {
         if (handoffSel) handoffSel.appendChild(opt.cloneNode(true));
         if (lineageSel) lineageSel.appendChild(opt.cloneNode(true));
     });
+    syncProjectSelectors(state.currentProject);
 }
 
 // Global project selector
@@ -7345,10 +7376,7 @@ async function selectProject(name) {
     state.cachedMemory = null; // clear stale cache for previous project
 
     // Sync all dropdowns
-    ['project-select', 'insights-project-select', 'health-project-select'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el && el.value !== name) el.value = name;
-    });
+    syncProjectSelectors(name);
 
     // Sync all project indicators
     const indicator = name || 'No project';
@@ -7360,6 +7388,7 @@ async function selectProject(name) {
     if (graphInd) graphInd.textContent = name ? `Project: ${name}` : 'All citations';
 
     updateGlobalProjectSelector();
+    syncProjectSelectors(name);
     updateFooterProject();
 
     // Reload current section data — cache it so dashboard cards don't re-fetch
@@ -7849,9 +7878,17 @@ loadProjects = async function() {
     const select = document.getElementById('quick-capture-project');
     if (select) {
         select.innerHTML = '<option value="">Same project</option>' + 
-            state.projects.map(p => `<option value="${p.name || p}">${p.name || p}</option>`).join('');
+            state.projects.map(p => {
+                const name = p.name || p;
+                const label = p.display_name || name;
+                return `<option value="${escapeHtml(name)}">${escapeHtml(label)}</option>`;
+            }).join('');
     }
 };
+
+document.getElementById('quick-capture-project')?.addEventListener('change', async (e) => {
+    if (e.target.value) await selectProject(e.target.value);
+});
 
 document.getElementById('btn-save-session').addEventListener('click', async () => {
     if (!state.currentProject) {
@@ -8593,9 +8630,10 @@ function renderProjects() {
     }
     list.innerHTML = state.projects.map(p => {
         const name = p.name || p;
-        const desc = p.description || '';
+        const label = p.display_name || name;
+        const desc = p.repo_path || p.description || '';
         return `<button class="w-full text-left p-3 rounded-lg hover:bg-surface-raised transition-colors project-btn cursor-pointer ${state.currentProject === name ? 'bg-surface-high' : ''}" data-name="${escapeHtml(name)}">
-            <span class="font-mono text-sm">${escapeHtml(name)}</span>
+            <span class="font-mono text-sm">${escapeHtml(label)}</span>
             <span class="block text-xs text-outline">${escapeHtml(desc)}</span>
         </button>`;
     }).join('');
@@ -9166,8 +9204,8 @@ async function loadLineageGraph() {
     });
 }
 
-document.getElementById('lineage-project-select')?.addEventListener('change', () => {
-    state.currentProject = document.getElementById('lineage-project-select').value;
+document.getElementById('lineage-project-select')?.addEventListener('change', async () => {
+    await selectProject(document.getElementById('lineage-project-select').value);
     loadLineageGraph();
 });
 
@@ -10099,7 +10137,8 @@ async function loadAllInsights(project) {
 }
 
 // Insights project selector
-document.getElementById('insights-project-select').addEventListener('change', (e) => {
+document.getElementById('insights-project-select').addEventListener('change', async (e) => {
+    await selectProject(e.target.value);
     loadAllInsights(e.target.value);
 });
 document.getElementById('btn-refresh-insights').addEventListener('click', () => {
@@ -11306,6 +11345,12 @@ async function runGitSync(endpoint, btnId, btnIcon, btnLabel, force) {
     const repoPath = document.getElementById('git-repo-path').value.trim();
     const projectName = document.getElementById('git-project-name').value.trim();
     if (!repoPath || !projectName) return showToast('Enter repo path and project name');
+    if (state.currentProject && projectName.toLowerCase() !== state.currentProject.toLowerCase()) {
+        const ok = window.confirm(
+            `The active project is "${state.currentProject}", but you are syncing into "${projectName}". Continue?`
+        );
+        if (!ok) return;
+    }
     const btn = document.getElementById(btnId);
     btn.disabled = true;
     btn.innerHTML = '<span class="material-symbols-outlined text-sm animate-spin">sync</span>';
@@ -13656,9 +13701,12 @@ async function init() {
 
     // Restore persisted project selection (validate it still exists server-side)
     const savedProject = localStorage.getItem('tropelex-project');
-    if (savedProject && state.projects.some(p => (p.name || p) === savedProject)) {
+    const savedMatch = savedProject
+        ? state.projects.find(p => (p.name || p).toLowerCase() === savedProject.toLowerCase())
+        : null;
+    if (savedMatch) {
         // selectProject already calls loadDashboardStatusCards — no need for loadDashboard too
-        await selectProject(savedProject);
+        await selectProject(savedMatch.name || savedMatch);
     } else {
         if (savedProject) localStorage.removeItem('tropelex-project'); // stale entry
         try { await loadDashboard(); } catch (e) { console.error('Dashboard load failed:', e); }

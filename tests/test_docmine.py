@@ -215,7 +215,7 @@ class TestCombinedDriftCheckRouter:
             )],
             uncaptured_claims=[],
         )
-        with patch("core.docmine.router._load_memory", return_value={"decisions": []}), \
+        with patch("core.docmine.router._load_memory", return_value={"decisions": [], "repo_path": "/tmp"}), \
              patch("core.docmine.router._run_docmine", return_value=doc_report), \
              patch("core.docmine.router.check_diff_for_warnings",
                    return_value=Ok(value=[_ghost_warning(decision_id="d1", severity="high")])):
@@ -234,7 +234,7 @@ class TestCombinedDriftCheckRouter:
 
     def test_no_overlap_returns_empty_combined_alerts(self):
         doc_report = DocMineReport(files_scanned=["doc.md"], claims_extracted=0, findings=[], uncaptured_claims=[])
-        with patch("core.docmine.router._load_memory", return_value={"decisions": []}), \
+        with patch("core.docmine.router._load_memory", return_value={"decisions": [], "repo_path": "/tmp"}), \
              patch("core.docmine.router._run_docmine", return_value=doc_report), \
              patch("core.docmine.router.check_diff_for_warnings", return_value=Ok(value=[])):
             resp = TestClient(_app()).post(
@@ -332,7 +332,7 @@ class TestScanMarkdownEscalationRouter:
         )
 
     def test_scan_escalates_unreviewed_decision(self):
-        memory = {"decisions": [{"id": "d1", "safety_metadata": {"requires_review": False, "risk_level": "low"}}]}
+        memory = {"decisions": [{"id": "d1", "safety_metadata": {"requires_review": False, "risk_level": "low"}}], "repo_path": "/tmp"}
         with patch("core.docmine.router._load_memory", return_value=memory), \
              patch("core.docmine.router._run_docmine", return_value=self._report_with_high_finding("d1")), \
              patch("core.docmine.router._mm.save_project_memory"):
@@ -347,7 +347,7 @@ class TestScanMarkdownEscalationRouter:
             "id": "d1",
             "safety_metadata": {"requires_review": False, "risk_level": "low"},
             "safety_reviews": [{"reviewer": "shan", "status": "approved"}],
-        }]}
+        }], "repo_path": "/tmp"}
         with patch("core.docmine.router._load_memory", return_value=memory), \
              patch("core.docmine.router._run_docmine", return_value=self._report_with_high_finding("d1")), \
              patch("core.docmine.router._mm.save_project_memory") as mock_save:
@@ -363,17 +363,14 @@ class TestScanMarkdownEscalationRouter:
 # ── scan root resolution (project's own repo vs. this Tropelex install) ────
 
 class TestScanRootFor:
-    """A project with no synced repo previously got Doc Mining findings
-    sourced from Tropelex's own markdown files with no indication that's
-    what happened -- _scan_root_for is the fix, and the source label lets
-    the frontend disclose it."""
+    """A project with no synced repo must not borrow Tropelex's own docs."""
 
-    def test_falls_back_to_base_dir_with_no_repo_path(self):
-        from core.docmine.router import _scan_root_for, BASE_DIR
+    def test_no_repo_path_returns_none(self):
+        from core.docmine.router import _scan_root_for
 
         scan_root, source = _scan_root_for({})
-        assert scan_root == BASE_DIR
-        assert source == "tropelex_repo_fallback"
+        assert scan_root is None
+        assert source == "no_project_repo"
 
     def test_uses_project_repo_path_when_present(self, tmp_path):
         from core.docmine.router import _scan_root_for
@@ -382,19 +379,26 @@ class TestScanRootFor:
         assert scan_root == tmp_path
         assert source == "project_repo"
 
-    def test_nonexistent_repo_path_falls_back(self):
-        from core.docmine.router import _scan_root_for, BASE_DIR
+    def test_nonexistent_repo_path_returns_none(self):
+        from core.docmine.router import _scan_root_for
 
         scan_root, source = _scan_root_for({"repo_path": "/nonexistent/xyz"})
-        assert scan_root == BASE_DIR
-        assert source == "tropelex_repo_fallback"
+        assert scan_root is None
+        assert source == "no_project_repo"
 
-    def test_scan_endpoint_surfaces_scan_root_source(self):
-        memory = {"decisions": []}
+    def test_scan_endpoint_surfaces_scan_root_source(self, tmp_path):
+        memory = {"decisions": [], "repo_path": str(tmp_path)}
         report = DocMineReport(files_scanned=[], claims_extracted=0, findings=[], uncaptured_claims=[])
         with patch("core.docmine.router._load_memory", return_value=memory), \
              patch("core.docmine.router._run_docmine", return_value=report):
             resp = TestClient(_app()).post("/api/memory/demo/docmine/scan", json={})
 
         assert resp.status_code == 200
-        assert resp.json()["scan_root_source"] == "tropelex_repo_fallback"
+        assert resp.json()["scan_root_source"] == "project_repo"
+
+    def test_scan_without_repo_returns_409(self):
+        with patch("core.docmine.router._load_memory", return_value={"decisions": []}):
+            resp = TestClient(_app()).post("/api/memory/demo/docmine/scan", json={})
+
+        assert resp.status_code == 409
+        assert "No repo synced" in resp.json()["detail"]

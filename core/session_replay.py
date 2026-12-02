@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from core.agent_identity import normalize_agent_name
+from core.paths import data_root
 
 logger = logging.getLogger("tropelex.session_replay")
 
@@ -151,7 +152,7 @@ class SessionReplay:
 
     def __init__(self, base_path: str | None = None):
         if base_path is None:
-            base_path = str(Path(__file__).parent.parent)
+            base_path = str(data_root())
         self.base_path = Path(base_path)
         self.replays_dir = self.base_path / "memory" / "replays"
         self.replays_dir.mkdir(parents=True, exist_ok=True)

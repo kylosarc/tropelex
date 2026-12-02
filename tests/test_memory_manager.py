@@ -109,19 +109,24 @@ class TestDecisionIdBackfill:
 
 
 class TestPathTraversal:
-    def test_safe_path_strips_dotslash(self, mm):
-        # _safe_path uses Path().name which strips directory components
-        path = mm._safe_path("../../../etc/passwd")
-        assert path.name == "passwd.json"
+    def test_safe_path_rejects_dotslash(self, mm):
+        # Path components are rejected, never silently basename'd -- two
+        # repos with the same basename must not share storage.
+        with pytest.raises(ValueError, match="path separators"):
+            mm._safe_path("../../../etc/passwd")
 
-    def test_safe_path_strips_slash(self, mm):
-        path = mm._safe_path("proj/subdir")
-        assert path.name == "subdir.json"
+    def test_safe_path_rejects_slash(self, mm):
+        with pytest.raises(ValueError, match="path separators"):
+            mm._safe_path("proj/subdir")
 
     def test_safe_path_rejects_special_chars(self, mm):
-        with pytest.raises(ValueError, match="Invalid project name"):
+        with pytest.raises(ValueError, match="lowercase letters"):
             mm._safe_path("proj name with spaces")
 
     def test_safe_path_accepts_valid_names(self, mm):
         path = mm._safe_path("my-project_123")
         assert path.name == "my-project_123.json"
+
+    def test_safe_path_canonicalizes_case(self, mm):
+        path = mm._safe_path("MyProject")
+        assert path.name == "myproject.json"

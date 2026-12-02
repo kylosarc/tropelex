@@ -22,6 +22,14 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from core.paths import data_root
+from core.project_registry import (
+    register_named_project,
+    register_project,
+    resolve_project_key,
+)
+from core.result import Err
+
 # --- .env loader (no dependency on python-dotenv) ---
 _env_path = Path(__file__).parent.parent.parent.parent / ".env"
 if _env_path.exists():
@@ -369,6 +377,11 @@ class MemoryProjectCreate(BaseModel):
     project_name: str = Field(..., max_length=100, pattern=r"^[a-zA-Z0-9_\-]+$")
 
 
+class ProjectRegisterRequest(BaseModel):
+    repo_path: str = Field(..., max_length=1000)
+    display_name: str | None = Field(None, max_length=100)
+
+
 class MemoryUpdate(BaseModel):
     description: str | None = Field(None, max_length=1000)
     tech_stack: list[str] | None = Field(None, max_length=50)
@@ -393,13 +406,17 @@ def get_memory_manager():
     if _state["memory_manager"] is None:
         from core.memory.manager import MemoryManager
 
-        _state["memory_manager"] = MemoryManager(str(BASE_DIR))
+        _state["memory_manager"] = MemoryManager(str(data_root()))
     return _state["memory_manager"]
 
 
 def _sanitise_project(name: str) -> str:
-    """Strip path components to prevent traversal."""
-    return Path(name).name
+    """Resolve a display name/legacy name to a canonical project key."""
+    result = resolve_project_key(name)
+    if isinstance(result, Err):
+        status = 409 if result.code == "AMBIGUOUS_PROJECT" else 422
+        raise HTTPException(status_code=status, detail=result.error)
+    return result.value
 
 
 # ============================
@@ -1024,32 +1041,72 @@ def _purge_expired_project_trash() -> None:
             continue
 
 
+def _project_sidecars(mm, project: str) -> list[Path]:
+    """Every per-project sidecar file/dir, matched case-insensitively."""
+    target = project.lower()
+    root = mm.base_path / "memory"
+    paths: list[Path] = []
+
+    for dirname in ("agent_skills", "prompt_genealogy", "reposeek"):
+        directory = root / dirname
+        if not directory.is_dir():
+            continue
+        paths.extend(
+            path
+            for path in directory.glob("*.json")
+            if path.is_file() and path.stem.lower() == target
+        )
+
+    prefetch_dir = root / "prefetch"
+    if prefetch_dir.is_dir():
+        for path in prefetch_dir.glob("*.json"):
+            stem = path.stem
+            if stem.endswith("_genealogy"):
+                stem = stem[: -len("_genealogy")]
+            if stem.lower() == target:
+                paths.append(path)
+
+    replays_dir = root / "replays"
+    if replays_dir.is_dir():
+        paths.extend(
+            path
+            for path in replays_dir.iterdir()
+            if path.is_dir() and path.name.lower() == target
+        )
+    return paths
+
+
 def _soft_delete_one_project(project: str) -> list[str]:
-    """Move one project's memory file, plus its replay history directory
-    if it has one, into a dated trash folder instead of deleting them.
-    Returns the destination paths actually moved -- [] if the project had
-    no memory file (a legitimate no-op for a nonexistent project, not an
-    error; the caller decides whether that's a 404 or fine to skip)."""
+    """Move one project's memory and every sidecar into dated trash.
+
+    Matches case variants too, so a soft-deleted project cannot leave an
+    orphaned ``Tropelex.json``/``tropelex.json`` or agent-skills sidecar
+    behind to resurface later.
+    """
     mm = get_memory_manager()
-    memory_file = mm.memory_dir / f"{project}.json"
-    if not memory_file.exists():
+    target = project.lower()
+    memory_files = [
+        path
+        for path in mm.memory_dir.glob("*.json")
+        if path.is_file() and path.stem.lower() == target
+    ]
+    sidecars = _project_sidecars(mm, project)
+    if not memory_files and not sidecars:
         return []
 
     dest_dir = _project_trash_root() / datetime.now(timezone.utc).strftime("%Y-%m-%d")
     dest_dir.mkdir(parents=True, exist_ok=True)
     ts = time.time_ns()
 
-    moved = []
-    dest_json = dest_dir / f"{project}.json-{ts}"
-    shutil.move(str(memory_file), str(dest_json))
-    moved.append(str(dest_json))
-
-    replay_dir = mm.base_path / "memory" / "replays" / project
-    if replay_dir.is_dir():
-        dest_replay = dest_dir / f"{project}-replays-{ts}"
-        shutil.move(str(replay_dir), str(dest_replay))
-        moved.append(str(dest_replay))
-
+    moved: list[str] = []
+    for path in memory_files:
+        dest = dest_dir / f"{path.name}-{ts}"
+        shutil.move(str(path), str(dest))
+        moved.append(str(dest))
+    for path in sidecars:
+        dest = dest_dir / f"{path.parent.name}-{path.name}-{ts}"
+        shutil.move(str(path), str(dest))
+        moved.append(str(dest))
     return moved
 
 
@@ -1064,17 +1121,17 @@ async def reset_all_memory():
     mm = get_memory_manager()
     _purge_expired_project_trash()
     trashed: list[str] = []
-    for project_file in list(mm.memory_dir.glob("*.json")):
-        trashed.extend(_soft_delete_one_project(project_file.stem))
+    for project in list(mm.list_projects()):
+        trashed.extend(_soft_delete_one_project(project))
     return {"reset": True, "trashed_count": len(trashed)}
 
 
 @app.get("/api/memory")
 async def list_memory_projects():
-    """List all projects in memory."""
+    """List real projects with display names and repo paths."""
     try:
         mm = get_memory_manager()
-        return {"projects": [{"name": p} for p in mm.list_projects()]}
+        return {"projects": mm.list_project_records()}
     except Exception as e:
         logger.error("list_memory_projects failed: %s", e)
         raise HTTPException(500, f"Failed to list projects: {e}")
@@ -1086,9 +1143,14 @@ async def create_memory_project(data: MemoryProjectCreate):
     try:
         mm = get_memory_manager()
         name = _sanitise_project(data.project_name)
+        display_name = data.project_name.strip()
         memory = mm.get_project_memory(name)
+        memory["project_name"] = display_name
         mm.save_project_memory(name, memory)
-        return {"created": True, "project": name}
+        register_named_project(name, display_name)
+        return {"created": True, "project": name, "display_name": display_name}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("create_memory_project failed: %s", e)
         raise HTTPException(500, f"Failed to create project: {e}")
@@ -1850,6 +1912,16 @@ async def get_patterns(project: str | None = None):
         return {"patterns": [], "suggestions": []}
 
 
+@app.post("/api/projects/register")
+async def register_project_endpoint(data: ProjectRegisterRequest):
+    """Resolve a checkout path to a stable project key."""
+    result = register_project(data.repo_path, data.display_name)
+    if isinstance(result, Err):
+        status = 404 if result.code == "NOT_FOUND" else 422
+        raise HTTPException(status_code=status, detail=result.error)
+    return result.value
+
+
 @app.get("/api/projects")
 async def list_projects():
     """List all projects."""
@@ -2218,10 +2290,12 @@ async def git_sync(req: GitSyncRequest):
 
 
 def _resolve_git_summary_root(repo_path: str, project: str) -> tuple[str, str]:
-    """Explicit repo_path wins; otherwise prefer the project's own synced
-    repo; otherwise fall back to this Tropelex install's own repo -- and
-    say which, so a project with no synced repo doesn't silently show
-    Tropelex's own git history with no indication that's what happened."""
+    """Explicit repo_path wins; otherwise the project's own synced repo.
+
+    Never falls back to the Tropelex install's own repo: showing another
+    repo's history in a project with no synced repo is cross-project
+    contamination, even when it is labeled.
+    """
     repo_path = repo_path.strip()[:500]
     if repo_path:
         return repo_path, "explicit"
@@ -2236,7 +2310,7 @@ def _resolve_git_summary_root(repo_path: str, project: str) -> tuple[str, str]:
         project_repo = get_project_repo_path(memory)
         if project_repo:
             return project_repo, "project_repo"
-    return str(BASE_DIR), "tropelex_repo_fallback"
+    return "", "none"
 
 
 @app.get("/api/git/summary")
@@ -2250,6 +2324,15 @@ async def git_summary(
         from core.git_integration import get_repo_summary
 
         resolved_path, source = _resolve_git_summary_root(repo_path, project)
+        if not resolved_path:
+            return {
+                "repo_path": "",
+                "repo_path_source": source,
+                "branch": None,
+                "stack": [],
+                "commits": [],
+                "decisions": [],
+            }
         result = get_repo_summary(resolved_path)
         result["repo_path"] = resolved_path
         result["repo_path_source"] = source
@@ -2270,6 +2353,18 @@ async def git_deep_summary(
         from core.git_integration import get_deep_repo_summary
 
         resolved_path, source = _resolve_git_summary_root(repo_path, project)
+        if not resolved_path:
+            return {
+                "repo_path": "",
+                "repo_path_source": source,
+                "branch": None,
+                "stack": [],
+                "commits": [],
+                "deep_decisions": [],
+                "category_frequency": {},
+                "reverts": [],
+                "total_commits_analyzed": 0,
+            }
         result = get_deep_repo_summary(resolved_path)
         result["repo_path"] = resolved_path
         result["repo_path_source"] = source

@@ -126,6 +126,60 @@
       "strategy": "openai/gpt-4o-mini",
       "timestamp": "2026-08-08T06:30:45.176003+00:00",
       "outcome": "good"
+    },
+    {
+      "id": "3b88d8350007",
+      "original_length": 1227,
+      "compressed_length": 755,
+      "compression_ratio": 0.615321923390383,
+      "strategy": "openai/gpt-4o-mini",
+      "timestamp": "2026-08-19T18:16:31.284770+00:00",
+      "outcome": "good"
+    },
+    {
+      "id": "dff28e2f1cd6",
+      "original_length": 161,
+      "compressed_length": 143,
+      "compression_ratio": 0.8881987577639752,
+      "strategy": "client",
+      "timestamp": "2026-09-01T14:05:21.254190+00:00",
+      "outcome": "rephrased"
+    },
+    {
+      "id": "84271fdba293",
+      "original_length": 100,
+      "compressed_length": 84,
+      "compression_ratio": 0.84,
+      "strategy": "client",
+      "timestamp": "2026-09-01T14:07:36.057607+00:00",
+      "outcome": null
+    },
+    {
+      "id": "0070894ef221",
+      "original_length": 100,
+      "compressed_length": 84,
+      "compression_ratio": 0.84,
+      "strategy": "client",
+      "timestamp": "2026-09-01T14:07:36.060429+00:00",
+      "outcome": null
+    },
+    {
+      "id": "07329944f260",
+      "original_length": 100,
+      "compressed_length": 84,
+      "compression_ratio": 0.84,
+      "strategy": "client",
+      "timestamp": "2026-09-01T14:07:36.061291+00:00",
+      "outcome": null
+    },
+    {
+      "id": "1f303404778d",
+      "original_length": 100,
+      "compressed_length": 84,
+      "compression_ratio": 0.84,
+      "strategy": "client",
+      "timestamp": "2026-09-01T14:07:55.948639+00:00",
+      "outcome": null
     }
   ],
   "strategy_scores": {
@@ -142,5 +196,7 @@
       "total": 3
     }
   },
-  "created": "2026-07-29T15:36:07.465974+00:00"
+  "created": "2026-07-29T15:36:07.465974+00:00",
+  "canonical_name": "tropelex",
+  "identity_migrated_at": "2026-12-02T03:18:14.663302+00:00"
 }

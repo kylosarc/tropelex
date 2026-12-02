@@ -492,6 +492,33 @@ Configure compression behavior, session limits, and API keys. Keys entered here 
 
 ---
 
+## Project Identity & Multi-Repo Setup
+
+Project identity is the **checkout path**, not the directory basename. The OpenCode plugin, startup hook, CLI, and web UI register the repo path once and receive a stable project key; every later read/write uses that key. This is what keeps two repos named `backend` from sharing memory, and makes the directory's casing irrelevant.
+
+- The registry lives at `memory/.projects.json` (gitignored).
+- Keys are lowercase slugs; on a basename collision a short path hash is appended (`backend-7f3a2c`).
+- Display names stay human-readable, and `/api/memory` also returns the repo path so dropdowns can show `backend — /home/me/work/orgA/backend`.
+- `TROPELEX_PROJECT` still overrides auto-registration when you want a specific name.
+- `POST /api/projects/register` is the registration endpoint; clients call it automatically.
+
+Existing memory can be migrated with a reversible merge:
+
+```bash
+python scripts/migrate_project_identity.py                    # dry-run
+python scripts/migrate_project_identity.py --execute \
+  --prune-test-artifacts                                      # apply
+```
+
+Legacy case variants and superseded sidecars move to `memory/.trash/project-identity-*`; test projects move to `memory/.trash/test-artifacts-*`. Nothing is deleted. `TROPELEX_DATA_DIR` redirects all memory-adjacent stores (the test suite sets it to a session temp directory).
+
+Additional isolation guarantees:
+
+- The dashboard has one active project; changing any project selector switches all of them.
+- Doc Mining and Git summary never fall back to the Tropelex install's own repo.
+- Git sync refuses to bind a repo that is already synced to a different project (unless `force=true`).
+- Soft-deleting a project moves its agent-skills, prompt-genealogy, prefetch, RepoSeek, and replay sidecars too.
+
 ## API
 
 The server exposes a REST API at `http://localhost:8766/api/`:
@@ -512,10 +539,12 @@ The server exposes a REST API at `http://localhost:8766/api/`:
 | DELETE | `/api/citations/clear` | Delete all citations |
 | GET | `/api/search?q=query` | Search citations |
 | POST | `/api/compress` | AI-compress a prompt |
-| GET | `/api/memory` | List projects |
+| GET | `/api/memory` | List projects with canonical keys, display names, and repo paths |
 | GET | `/api/memory/{project}` | Get project memory |
 | POST | `/api/memory` | Create a project |
 | PATCH | `/api/memory/{project}` | Update project description/stack/prefs |
+| POST | `/api/projects/register` | Register a checkout path; returns its stable project key |
+| GET | `/api/projects` | List canonical project keys |
 | GET | `/api/patterns` | Get learned patterns + suggestions |
 | POST | `/api/import` | Import citations from JSON |
 | GET | `/api/export` | Export all data as JSON |

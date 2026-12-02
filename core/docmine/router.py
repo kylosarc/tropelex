@@ -6,13 +6,12 @@ Mount into the main app:
 """
 
 import logging
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-
-from dataclasses import asdict
 
 from core.audit import resync_decision_hash
 from core.docmine.combined import combine_doc_and_ghost_findings
@@ -141,18 +140,19 @@ def _run_docmine(paths: list[str], decisions: list[dict[str, Any]], scan_root: P
     return mine_markdown_files(claims, decisions)
 
 
-def _scan_root_for(memory: dict[str, Any]) -> tuple[Path, str]:
-    """Pick the markdown scan root for a project: its own synced repo if
-    known, else this Tropelex install's own repo -- and say which one, so
-    callers can surface it rather than silently mixing the wrong repo's
-    docs into a project's findings (see get_project_repo_path).
+def _scan_root_for(memory: dict[str, Any]) -> tuple[Path | None, str]:
+    """Pick the markdown scan root for a project: only its own synced repo.
+
+    Never falls back to the Tropelex install's own repo -- that silently
+    mixed another repo's docs into a project's findings and is the exact
+    cross-project contamination this guard exists to prevent.
     """
     from core.git_integration import get_project_repo_path
 
     project_repo = get_project_repo_path(memory)
     if project_repo:
         return Path(project_repo), "project_repo"
-    return BASE_DIR, "tropelex_repo_fallback"
+    return None, "no_project_repo"
 
 
 @docmine_router.post("/{project}/docmine/scan")
@@ -169,7 +169,14 @@ async def scan_markdown(project: str, body: DocMineRequest) -> dict[str, Any]:
     memory = _load_memory(project)
     decisions = memory.get("decisions", [])
     scan_root, scan_root_source = _scan_root_for(memory)
-
+    if scan_root is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"No repo synced for project '{project}'. "
+                "Sync a repo path in the Git panel before mining docs."
+            ),
+        )
     report = _run_docmine(body.paths, decisions, scan_root)
     severity_distribution = {"high": 0, "medium": 0, "low": 0}
     for f in report.findings:
@@ -251,6 +258,14 @@ async def combined_drift_check(project: str, body: CombinedDriftRequest) -> dict
     memory = _load_memory(project)
     decisions = memory.get("decisions", [])
     scan_root, scan_root_source = _scan_root_for(memory)
+    if scan_root is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"No repo synced for project '{project}'. "
+                "Sync a repo path in the Git panel before mining docs."
+            ),
+        )
 
     doc_report = _run_docmine(body.paths, decisions, scan_root)
 

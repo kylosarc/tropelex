@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from core.sync.exporter import export_memory_data
 from core.sync.importer import import_memory_data
+from core.paths import data_root
 
 logger = logging.getLogger("tropelex.sync")
 
@@ -25,7 +26,7 @@ sync_router = APIRouter(prefix="/api/sync", tags=["sync"])
 
 # --- Paths (computed relative to this file, matching server.py pattern) ---
 _CORE_DIR = Path(__file__).parent.parent  # core/
-BASE_DIR = _CORE_DIR.parent              # project root
+BASE_DIR = data_root()                    # active data root
 
 # --- In-memory sync timestamps ---
 _sync_state: dict[str, Any] = {

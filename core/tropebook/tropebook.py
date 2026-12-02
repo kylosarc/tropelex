@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any
+from core.paths import data_root
 
 
 class SourceType(Enum):
@@ -82,7 +83,7 @@ class Tropebook:
         self.storage_path = Path(storage_path)
         if not self.storage_path.is_absolute():
             # Resolve relative to this file's location (project root)
-            self.storage_path = Path(__file__).parent.parent.parent / self.storage_path
+            self.storage_path = data_root() / self.storage_path
         self.storage_path.mkdir(parents=True, exist_ok=True)
         self.citations_file = self.storage_path / "citations.json"
         self.graph_file = self.storage_path / "graph.json"

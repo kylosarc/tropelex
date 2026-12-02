@@ -2,7 +2,17 @@
 
 import os
 import glob
+import shutil
+import tempfile
 import pytest
+
+# Every memory-adjacent store honors TROPELEX_DATA_DIR. Set it before any
+# app module is imported so module-level MemoryManager() singletons and
+# lazily-created stores all write into a session temp directory instead of
+# the developer's real memory/ tree. This is what prevents test projects,
+# decisions, and sidecars from leaking into the live dashboard.
+_TEST_DATA_ROOT = tempfile.mkdtemp(prefix="tropelex-test-data-")
+os.environ["TROPELEX_DATA_DIR"] = _TEST_DATA_ROOT
 
 # P1: a fixed, test-only instance secret, set before core.tropebook.web.server
 # is ever imported (server.py's module-level .env loader uses
@@ -48,7 +58,7 @@ import fastapi.testclient as _fa_testclient  # noqa: E402
 _fa_testclient.TestClient = TestClient
 
 
-MEMORY_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "memory")
+MEMORY_DIR = os.path.join(_TEST_DATA_ROOT, "memory")
 
 
 # Patterns (relative to MEMORY_DIR) swept by cleanup_test_projects below.
@@ -58,7 +68,17 @@ MEMORY_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "memory")
 # patching AgentSkillGraph's storage path write a real sidecar file there
 # as a side effect, separate from the main memory/{project}.json this
 # already covered -- nothing was cleaning that directory at all before.
-TEST_ARTIFACT_PATTERNS = ("test_*.json", os.path.join("agent_skills", "test_*.json"))
+TEST_ARTIFACT_PATTERNS = (
+    "test_*.json",
+    "test-*.json",
+    "friction_smoke_*.json",
+    "intent-check-*.json",
+    os.path.join("agent_skills", "test_*.json"),
+    os.path.join("agent_skills", "test-*.json"),
+    os.path.join("prompt_genealogy", "test_*.json"),
+    os.path.join("prefetch", "test_*_genealogy.json"),
+    os.path.join("reposeek", "test_*.json"),
+)
 
 
 def cleanup_test_artifacts(memory_dir: str) -> list[str]:
@@ -79,10 +99,10 @@ def cleanup_test_artifacts(memory_dir: str) -> list[str]:
 
 @pytest.fixture(autouse=True, scope="session")
 def cleanup_test_projects():
-    """Clean up test_* project files (and their agent_skills/ sidecars)
-    after all tests complete."""
+    """Clean test artifacts, then remove the isolated data root."""
     yield
     cleanup_test_artifacts(MEMORY_DIR)
+    shutil.rmtree(_TEST_DATA_ROOT, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)

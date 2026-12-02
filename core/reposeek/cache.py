@@ -19,6 +19,7 @@ import os
 import time
 from pathlib import Path
 from typing import Any
+from core.paths import data_root
 
 logger = logging.getLogger("reposeek.cache")
 
@@ -37,7 +38,7 @@ class RepoSeekCache:
         max_entries: int = DEFAULT_MAX_ENTRIES,
     ):
         if base_path is None:
-            base_path = str(Path(__file__).parent.parent.parent)
+            base_path = str(data_root())
         self.base_path = Path(base_path)
         self.cache_dir = self.base_path / "memory" / "reposeek" / "cache"
         self.ttl_seconds = ttl_seconds

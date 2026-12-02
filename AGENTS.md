@@ -186,6 +186,14 @@ Do not skip Tropelex updates because:
 - "I'll remember it" → you won't, but Tropelex will
 - "It's too much overhead" → one function call at session end is not overhead
 
+## Project Identity
+
+- Project identity is the registered checkout path, not the directory basename. Use `core/project_registry.py` / `core/project_identity.py`; never derive storage paths from `cwd.name` or `Path(name).name`.
+- Canonical storage keys are lowercase. Display names and repo paths come from `/api/memory`; the registry lives at `memory/.projects.json`.
+- New clients should call `POST /api/projects/register` with `repo_path` and `display_name`, then use the returned `key`.
+- `TROPELEX_DATA_DIR` redirects every memory-adjacent store. Tests set it to a session temp directory; do not write real `memory/` from tests.
+- Migrate existing data with `python scripts/migrate_project_identity.py` (dry-run default; `--execute --prune-test-artifacts` applies). Legacy files move to `memory/.trash/`, never deleted.
+
 ## Testing Mandate
 
 **Every new feature, bug fix, or API endpoint MUST have tests before it is considered done.**

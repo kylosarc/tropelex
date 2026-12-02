@@ -93,14 +93,44 @@ async function fetchProjectContext(
   }
 }
 
+async function registerProject(
+  url: string,
+  projectRoot: string,
+  displayName: string,
+  secret: string,
+  timeoutMs: number,
+): Promise<string | null> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+
+  try {
+    const response = await fetch(`${url}/api/projects/register`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Tropelex-Client": "opencode",
+        Authorization: `Bearer ${secret}`,
+      },
+      body: JSON.stringify({ repo_path: projectRoot, display_name: displayName }),
+      signal: controller.signal,
+    })
+    if (!response.ok) return null
+    const data = await response.json()
+    return typeof data?.key === "string" && data.key ? data.key : null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function postJson(
   url: string,
   path: string,
   body: unknown,
   secret: string,
   timeoutMs: number,
-): Promise<boolean> {
-  const controller = new AbortController()
+): Promise<boolean> {  const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
 
   try {
@@ -183,11 +213,28 @@ export default Plugin.define({
     const options = (ctx.options ?? {}) as TropelexOptions
     const url = resolveUrl(options)
     const projectRoot = resolveProjectRoot(ctx)
-    const project = resolveProject(ctx, options)
+    let project = resolveProject(ctx, options)
     const timeoutMs = options.contextTimeoutMs ?? DEFAULT_TIMEOUT_MS
     const captureTimeoutMs = options.captureTimeoutMs ?? DEFAULT_CAPTURE_TIMEOUT_MS
     const cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS
     const captureEnabled = options.capture !== false
+
+    // Register the checkout path once and use the returned stable key. This
+    // is what keeps two repos named "backend" from sharing a project, and
+    // makes the repo directory's casing irrelevant.
+    if (!options.project && !process.env.TROPELEX_PROJECT) {
+      const secret = readEnvSecret(projectRoot)
+      if (secret) {
+        const registered = await registerProject(
+          url,
+          projectRoot,
+          basename(projectRoot) || "default",
+          secret,
+          timeoutMs,
+        )
+        if (registered) project = registered
+      }
+    }
 
     // When the globally installed copy is active in this repository, the
     // project-local copy already owns context injection and session capture.

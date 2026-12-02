@@ -121,11 +121,12 @@ class TestDefensiveImportHandling:
         mm = MemoryManager()
         assert not (mm.memory_dir / f"{project_name}.json").exists()
 
-    def test_path_traversal_project_name_is_sanitised_not_rejected_wholesale(self, client):
-        """_sanitise_project (already used elsewhere in server.py for the
-        same purpose) reduces a traversal attempt to its basename rather
-        than escaping mm.memory_dir -- confirms the import loop actually
-        calls it now, matching the rest of this file's convention."""
+    def test_path_traversal_project_name_is_rejected_not_sanitised(self, client):
+        """A traversal-shaped project key is rejected wholesale now.
+
+        Silently taking the basename made two different repos with the same
+        basename share storage; the import boundary rejects the key instead.
+        """
         mm = MemoryManager()
         safe_name = f"test_traversal_{uuid.uuid4().hex[:8]}"
         traversal_key = f"../../../../tmp/{safe_name}"
@@ -133,15 +134,9 @@ class TestDefensiveImportHandling:
             "schema_version": MEMORY_SCHEMA_VERSION,
             "projects": {traversal_key: {"project_name": safe_name, "decisions": []}},
         }
-        try:
-            resp = client.post("/api/account/import", json={"data": data})
-            assert resp.status_code == 200
-            assert resp.json()["imported"]["projects"] == 1
-            # Landed inside memory_dir under the sanitised (basename-only)
-            # name -- not outside it, not under the raw traversal path.
-            assert (mm.memory_dir / f"{safe_name}.json").exists()
-        finally:
-            (mm.memory_dir / f"{safe_name}.json").unlink(missing_ok=True)
+        resp = client.post("/api/account/import", json={"data": data})
+        assert resp.status_code == 422
+        assert not (mm.memory_dir / f"{safe_name}.json").exists()
 
 
 class TestInstanceIdProvenance:

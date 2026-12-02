@@ -101,16 +101,30 @@ def _resolve_project(override: str | None = None) -> str:
     if os.environ.get("TROPELEX_PROJECT"):
         return os.environ["TROPELEX_PROJECT"]
 
-    candidate = Path.cwd().name
+    cwd = Path.cwd()
+    candidate = cwd.name
+    try:
+        registered = _api(
+            "POST",
+            "/api/projects/register",
+            {"repo_path": str(cwd.resolve()), "display_name": candidate},
+        )
+        key = registered.get("key")
+        if isinstance(key, str) and key:
+            return key
+    except RuntimeError:
+        pass
+
     try:
         projects = _api("GET", "/api/memory").get("projects", [])
     except RuntimeError:
-        return candidate
+        return candidate.lower()
     for project in projects:
         name = project.get("name", "")
-        if name.lower() == candidate.lower():
+        display = project.get("display_name", "")
+        if name.lower() == candidate.lower() or display.lower() == candidate.lower():
             return name
-    return candidate
+    return candidate.lower()
 
 
 def cmd_drafts(args: list[str]) -> int:
